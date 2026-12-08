@@ -103,17 +103,17 @@ export default function DashboardPage() {
     <div className="relative min-h-screen flex flex-col bg-zinc-50 text-zinc-900">
       <Navbar user={user} onLogout={() => router.replace("/login")} />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-28 sm:pt-28 md:pt-32 pb-12 sm:pb-16 space-y-6 animate-entrance">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-12 sm:pb-16 space-y-6 animate-entrance">
         {/* Role Switcher for Dean & Superadmin */}
         {isDeanOrSuper && (
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white p-2.5 rounded-2xl border border-zinc-200/80 shadow-xs">
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 text-xs">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white p-2 rounded-2xl border border-zinc-200/80 shadow-xs">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 text-xs w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setActiveView("controller")}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   activeView === "controller"
-                    ? "bg-zinc-900 text-white"
+                    ? "bg-white text-zinc-900 shadow-xs"
                     : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
@@ -125,7 +125,7 @@ export default function DashboardPage() {
                   onClick={() => setActiveView("fic")}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                     activeView === "fic"
-                      ? "bg-zinc-900 text-white"
+                      ? "bg-white text-zinc-900 shadow-xs"
                       : "text-zinc-600 hover:text-zinc-900"
                   }`}
                 >
@@ -137,7 +137,7 @@ export default function DashboardPage() {
                 onClick={() => setActiveView("builder")}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   activeView === "builder"
-                    ? "bg-zinc-900 text-white"
+                    ? "bg-white text-zinc-900 shadow-xs"
                     : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
@@ -149,7 +149,7 @@ export default function DashboardPage() {
                   onClick={() => setActiveView("users")}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                     activeView === "users"
-                      ? "bg-zinc-900 text-white"
+                      ? "bg-white text-zinc-900 shadow-xs"
                       : "text-zinc-600 hover:text-zinc-900"
                   }`}
                 >
@@ -157,7 +157,7 @@ export default function DashboardPage() {
                 </button>
               )}
             </div>
-            <span className="text-[11px] font-medium text-zinc-500 px-2 hidden sm:inline uppercase tracking-wider">
+            <span className="text-[11px] font-medium text-zinc-500 px-2 hidden lg:inline uppercase tracking-wider shrink-0">
               {isSuperAdmin
                 ? "Superadmin • Full System Governance"
                 : "Dean KSAC • Executive Approval & Oversight"}
@@ -169,13 +169,14 @@ export default function DashboardPage() {
         {isFic ? (
           <FICViewController user={user} />
         ) : isKsacAdmin ? (
-          <DeanEventController readOnlyPlanMode={true} />
+          <DeanEventController user={user} readOnlyPlanMode={true} />
         ) : isSuperAdmin && activeView === "users" ? (
           <SuperadminUserManager />
         ) : isSuperAdmin && activeView === "fic" ? (
           <FICViewController user={user} />
         ) : isDeanOrSuper && activeView === "controller" ? (
           <DeanEventController
+            user={user}
             readOnlyPlanMode={false}
             onEditProposal={(proposal) => {
               setExternalEditProposal(proposal);

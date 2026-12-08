@@ -160,6 +160,7 @@ export const GATEWAY_OPCODES = {
   FETCH_SOCIETY_FILES: "0x3A",
   SAVE_SOCIETY_FILE: "0x3B",
   FETCH_EVENT_BUDGETS: "0x3C",
+  SAVE_MAILER_SETTINGS: "0x3D",
 } as const;
 
 export function getClientDeviceFingerprint(): string {

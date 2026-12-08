@@ -70,5 +70,18 @@ test("generateProposalDocumentHtml renders publication-quality HTML with letterh
   assert.ok(html.includes("OFFICIAL EVENT BUDGET &amp; EXPENDITURE STATEMENT"), "Must contain dedicated Independent Budget Page");
   assert.ok(html.includes("ksac-budget-standalone-page"), "Must have standalone budget page class");
   assert.ok(html.includes("Signatories Matrix"), "Must contain Signatories matrix on budget page");
+
+  // Verify Feature: Topic-wise pagination (no mushed multi-topic wall, separate A4 pages)
+  const topicPageMatches = html.match(/class="ksac-topic-page/g) || [];
+  assert.ok(
+    topicPageMatches.length >= 5,
+    `Expected at least 5 distinct topic pages (Notesheet, Details, Format, Requirements, Sponsors, Budget), got ${topicPageMatches.length}`
+  );
+  const pageBreakMatches = html.match(/ksac-page-break/g) || [];
+  assert.ok(pageBreakMatches.length >= 4, "Every topic after Notesheet must start on a new page");
+  assert.ok(
+    !/\.ksac-budget-standalone-page\s*\{[^}]*break-inside:\s*avoid/i.test(html),
+    "Budget topic page must not trap overflowing tables with break-inside: avoid"
+  );
 });
 

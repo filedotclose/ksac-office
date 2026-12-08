@@ -46,11 +46,12 @@ const speakerFeeItemSchema = new mongoose.Schema(
 
 const venueRequirementSchema = new mongoose.Schema(
   {
-    date: { type: String, required: true },
-    campus: { type: String, required: true },
+    date: { type: String, default: "" },
+    campus: { type: String, default: "" },
     timings: { type: String, default: "" },
-    venueType: { type: String, required: true },
-    quantity: { type: Number, default: 1 },
+    venueType: { type: String, default: "" },
+    item: { type: String, default: "" },
+    quantity: { type: mongoose.Schema.Types.Mixed, default: 1 },
     details: { type: String, default: "" },
     departmentCategory: { type: String, default: "VENUE" },
   },
@@ -59,10 +60,12 @@ const venueRequirementSchema = new mongoose.Schema(
 
 const technicalRequirementSchema = new mongoose.Schema(
   {
-    date: { type: String, required: true },
+    date: { type: String, default: "" },
     timings: { type: String, default: "" },
+    campus: { type: String, default: "" },
     venue: { type: String, default: "" },
-    item: { type: String, required: true },
+    venueType: { type: String, default: "" },
+    item: { type: String, default: "" },
     quantity: { type: String, default: "1" },
     details: { type: String, default: "" },
     departmentCategory: { type: String, default: "TECHNICAL" },
@@ -72,8 +75,11 @@ const technicalRequirementSchema = new mongoose.Schema(
 
 const foodRequirementSchema = new mongoose.Schema(
   {
-    date: { type: String, required: true },
-    item: { type: String, required: true },
+    date: { type: String, default: "" },
+    timings: { type: String, default: "" },
+    campus: { type: String, default: "" },
+    venueType: { type: String, default: "" },
+    item: { type: String, default: "" },
     quantity: { type: String, default: "" },
     details: { type: String, default: "" },
     departmentCategory: { type: String, default: "FOOD" },
@@ -83,10 +89,14 @@ const foodRequirementSchema = new mongoose.Schema(
 
 const marketingRequirementSchema = new mongoose.Schema(
   {
+    date: { type: String, default: "" },
     startDate: { type: String, default: "" },
     endDate: { type: String, default: "" },
-    item: { type: String, required: true },
+    timings: { type: String, default: "" },
+    venueType: { type: String, default: "" },
+    item: { type: String, default: "" },
     campus: { type: String, default: "" },
+    quantity: { type: String, default: "1" },
     details: { type: String, default: "" },
     departmentCategory: { type: String, default: "MARKETING" },
   },
@@ -97,7 +107,10 @@ const securityRequirementSchema = new mongoose.Schema(
   {
     date: { type: String, default: "" },
     timings: { type: String, default: "" },
+    campus: { type: String, default: "" },
     venue: { type: String, default: "" },
+    securityType: { type: String, default: "Security Guards" },
+    quantity: { type: mongoose.Schema.Types.Mixed, default: 2 },
     guardsCount: { type: String, default: "2" },
     femaleGuardsCount: { type: String, default: "1" },
     barricadingRequired: { type: Boolean, default: false },
@@ -113,12 +126,16 @@ const securityRequirementSchema = new mongoose.Schema(
 const felicitationRequirementSchema = new mongoose.Schema(
   {
     slNo: { type: Number, default: 1 },
-    particulars: { type: String, required: true }, // e.g. "Shawl", "Silver Filigree Memento", "Floral Bouquet"
-    recipient: { type: String, default: "" }, // e.g. "Chief Guest", "Keynote Speaker"
-    quantity: { type: String, default: "1" },
+    date: { type: String, default: "" },
+    item: { type: String, default: "" },
+    particulars: { type: String, default: "" }, // Legacy alias for item
+    recipientDignitary: { type: String, default: "" },
+    recipient: { type: String, default: "" }, // Legacy alias for recipientDignitary
+    quantity: { type: mongoose.Schema.Types.Mixed, default: "1" },
     unitPrice: { type: String, default: "0" },
     totalCost: { type: Number, default: 0 },
-    departmentCategory: { type: String, default: "FOOD" },
+    details: { type: String, default: "" },
+    departmentCategory: { type: String, default: "FELICITATION" },
   },
   { _id: false }
 );
@@ -126,10 +143,15 @@ const felicitationRequirementSchema = new mongoose.Schema(
 const sponsorItemSchema = new mongoose.Schema(
   {
     slNo: { type: Number, default: 1 },
-    sponsorName: { type: String, required: true },
+    name: { type: String, default: "" },
+    sponsorName: { type: String, default: "" }, // Legacy alias for name
+    tier: { type: String, default: "Associate Sponsor" },
     category: { type: String, default: "Title Sponsor" },
+    contributionAmount: { type: Number, default: 0 },
     sponsorshipAmount: { type: Number, default: 0 },
     deliverables: { type: String, default: "" },
+    contactPerson: { type: String, default: "" },
+    contactEmail: { type: String, default: "" },
     mouSigned: { type: Boolean, default: false },
     mouFileName: { type: String, default: "" },
     mouDataUrl: { type: String, default: "" },
@@ -156,11 +178,25 @@ const departmentMailLogSchema = new mongoose.Schema(
   {
     categoryKey: { type: String, required: true },
     departmentName: { type: String, required: true },
-    recipientEmail: { type: String, required: true },
+    recipientEmail: { type: String, default: "" },
+    customRecipientOverrideOwner: { type: String, default: "" },
     ccEmails: { type: [String], default: [] },
     subject: { type: String, required: true },
     bodyText: { type: String, required: true },
     bodyHtml: { type: String, required: true },
+    customNote: { type: String, default: "" },
+    includedAttachments: { type: [String], default: undefined },
+    customAttachments: {
+      type: [
+        {
+          filename: { type: String, required: true },
+          contentType: { type: String, default: "application/octet-stream" },
+          dataUrl: { type: String, required: true },
+        },
+      ],
+      default: [],
+    },
+    sentAttachments: { type: [String], default: [] },
     status: {
       type: String,
       enum: ["PENDING", "SENT", "FAILED"],
@@ -203,6 +239,8 @@ const eventProposalSchema = new mongoose.Schema({
   submissionDate: { type: String, required: true },
   venueCampus: { type: String, default: "Campus 25" },
   ocHeadcount: { type: Number, default: 30 },
+  expectedParticipants: { type: Number, default: 100 },
+  academicYear: { type: String, default: "2026-2027" },
   notesheetRecipient: {
     type: String,
     default: "The Pro-Vice Chancellor (Admin)-cum-Registrar\nKIIT-DU",
@@ -359,6 +397,11 @@ const eventProposalSchema = new mongoose.Schema({
     verifiedAt: { type: Date },
   },
 
+  isArchived: { type: Boolean, default: false },
+  archivedAt: { type: Date },
+  archivedBy: { type: mongoose.Schema.Types.ObjectId, ref: "user" },
+  archivedByName: { type: String, default: "" },
+
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
 });
@@ -366,7 +409,12 @@ const eventProposalSchema = new mongoose.Schema({
 eventProposalSchema.index({ studentId: 1, createdAt: -1 });
 eventProposalSchema.index({ society: 1, status: 1 });
 eventProposalSchema.index({ status: 1, createdAt: -1 });
+eventProposalSchema.index({ isArchived: 1, status: 1, createdAt: -1 });
 eventProposalSchema.index({ roughRequestId: 1 });
+
+if (mongoose.models.eventProposal && !mongoose.models.eventProposal.schema.path("isArchived")) {
+  delete mongoose.models.eventProposal;
+}
 
 export default mongoose.models.eventProposal ||
   mongoose.model("eventProposal", eventProposalSchema);

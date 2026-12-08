@@ -7,7 +7,6 @@ import { fileURLToPath } from "url";
 import User from "../models/User";
 import DepartmentConfig from "../models/DepartmentConfig";
 import EventProposal from "../models/EventProposal";
-import { DEFAULT_DEPARTMENT_DIRECTORY } from "../lib/eventProposalPresets";
 import { getAllocatedRoomForSociety } from "../lib/ksacSocieties";
 
 try {
@@ -272,15 +271,10 @@ async function seed() {
   console.log("Connecting to MongoDB:", MONGODB_URI);
   await mongoose.connect(MONGODB_URI);
 
-  console.log("Seeding Department Directory...");
-  for (const dept of DEFAULT_DEPARTMENT_DIRECTORY) {
-    await DepartmentConfig.findOneAndUpdate(
-      { categoryKey: dept.categoryKey },
-      dept,
-      { upsert: true, returnDocument: "after" }
-    );
-  }
-  console.log(`Department Directory seeded (${DEFAULT_DEPARTMENT_DIRECTORY.length} departments).`);
+  await DepartmentConfig.collection.dropIndex("categoryKey_1").catch(() => null);
+  await DepartmentConfig.syncIndexes().catch(() => null);
+  await DepartmentConfig.deleteMany({ ownerEmail: { $exists: false } });
+  console.log("Department Directory ready (per-login isolated mode).");
 
   const passwordHash = await bcrypt.hash("password123", 10);
 
@@ -308,24 +302,46 @@ async function seed() {
   );
   console.log("Superadmin seeded:", superadmin.email);
 
-  // 2. Dean KSAC
-  const dean = await User.findOneAndUpdate(
-    { email: "deanksac@kiit.ac.in" },
+  // 2. Wing Deans + Legacy Dean KSAC
+  const deansToSeed = [
     {
       name: "Dr. Jyotin Kumar Das",
       email: "deanksac@kiit.ac.in",
       rollNo: "EMP-DEAN-01",
-      passwordHash,
-      role: "dean",
+      deanWing: "ALL" as const,
       position: "Dean KSAC",
-      hostel: "KSAC Central",
-      isSocietyLead: false,
-      assignedSocieties: [],
-      tokenVersion: 0,
     },
-    { upsert: true, returnDocument: "after" }
-  );
-  console.log("Dean KSAC seeded:", dean.email);
+    {
+      name: "Dean Technical Wing, KSAC",
+      email: "deantech@kiit.ac.in",
+      rollNo: "EMP-DEAN-TECH",
+      deanWing: "TECHNICAL" as const,
+      position: "Dean KSAC (Technical)",
+    },
+    {
+      name: "Dean Non-Technical Wing, KSAC",
+      email: "deannontech@kiit.ac.in",
+      rollNo: "EMP-DEAN-NONTECH",
+      deanWing: "NON_TECHNICAL" as const,
+      position: "Dean KSAC (Non-Technical)",
+    },
+  ];
+  for (const d of deansToSeed) {
+    const seededDean = await User.findOneAndUpdate(
+      { email: d.email },
+      {
+        ...d,
+        passwordHash,
+        role: "dean",
+        hostel: "KSAC Central",
+        isSocietyLead: false,
+        assignedSocieties: [],
+        tokenVersion: 0,
+      },
+      { upsert: true, returnDocument: "after" }
+    );
+    console.log("Dean KSAC seeded:", seededDean.email, `(${d.deanWing})`);
+  }
 
   // 3. KSAC Admin
   const ksacAdmin = await User.findOneAndUpdate(

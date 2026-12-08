@@ -1,11 +1,26 @@
 import nodemailer from "nodemailer";
 
+export interface DepartmentEmailAttachment {
+  filename: string;
+  content: string | Buffer;
+  contentType?: string;
+}
+
+export interface SmtpTransportCredentials {
+  user: string;
+  pass: string;
+  host?: string;
+  port?: number;
+  secure?: boolean;
+}
+
 export interface SendDepartmentEmailInput {
   recipientEmail: string;
   ccEmails?: string[];
   subject: string;
   bodyText: string;
   bodyHtml: string;
+  attachments?: DepartmentEmailAttachment[];
   /**
    * Display name shown in email clients (defaults to "Office of the Dean, KSAC")
    */
@@ -18,6 +33,14 @@ export interface SendDepartmentEmailInput {
    * Direct reply-to destination for department responses (defaults to Dean's institutional address)
    */
   replyToEmail?: string;
+  /**
+   * Per-login SMTP credentials (decrypted from UserMailerConfig).
+   */
+  smtpCredentials?: SmtpTransportCredentials;
+  /**
+   * If true, disables fallback to global env SMTP credentials so logins stay strictly isolated.
+   */
+  requirePerLoginCredentials?: boolean;
 }
 
 export interface ResolvedMailerHeaders {
@@ -71,6 +94,41 @@ export function resolveMailerHeaders(input: SendDepartmentEmailInput): ResolvedM
   };
 }
 
+function createSmtpTransporter(creds: SmtpTransportCredentials) {
+  return creds.host
+    ? nodemailer.createTransport({
+        host: creds.host,
+        port: Number(creds.port) || 587,
+        secure: Boolean(creds.secure),
+        auth: {
+          user: creds.user,
+          pass: creds.pass,
+        },
+      })
+    : nodemailer.createTransport({
+        service: "gmail",
+        auth: {
+          user: creds.user,
+          pass: creds.pass,
+        },
+      });
+}
+
+/**
+ * Verifies SMTP authentication for per-login credentials before saving.
+ */
+export async function verifySmtpCredentials(
+  creds: SmtpTransportCredentials
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const transporter = createSmtpTransporter(creds);
+    await transporter.verify();
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "SMTP authentication failed" };
+  }
+}
+
 /**
  * Dispatches a department requirement email via SMTP (Nodemailer) representing
  * the institutional authority of the Office of the Dean, KSAC.
@@ -89,54 +147,75 @@ export async function sendDepartmentRequirementEmail(
   simulated?: boolean;
   from?: string;
   replyTo?: string;
+  attachmentNames?: string[];
   error?: string;
 }> {
   const headers = resolveMailerHeaders(input);
+  const attachmentNames = (input.attachments || []).map((a) => a.filename);
 
   if (!headers.to || !headers.to.includes("@")) {
     return {
       sent: false,
       from: headers.from,
       replyTo: headers.replyTo,
+      attachmentNames,
       error: "Invalid recipient email address.",
     };
   }
 
-  // Decoupled SMTP authentication credentials
-  const smtpUser = process.env.KSAC_SMTP_USER || process.env.SMTP_EMAIL;
-  const smtpPass = process.env.KSAC_SMTP_PASSWORD || process.env.SMTP_PASSWORD;
+  // Decoupled per-login SMTP credentials (fallback to env only when per-login strict mode is off)
+  const smtpUser = input.smtpCredentials?.user
+    ? input.smtpCredentials.user.trim()
+    : input.requirePerLoginCredentials
+    ? ""
+    : process.env.KSAC_SMTP_USER || process.env.SMTP_EMAIL || "";
+  const smtpPass = input.smtpCredentials?.pass
+    ? input.smtpCredentials.pass.replace(/\s+/g, "")
+    : input.requirePerLoginCredentials
+    ? ""
+    : process.env.KSAC_SMTP_PASSWORD || process.env.SMTP_PASSWORD || "";
+  const smtpHost = input.smtpCredentials?.host
+    ? input.smtpCredentials.host.trim()
+    : input.requirePerLoginCredentials
+    ? ""
+    : process.env.SMTP_HOST || "";
+  const smtpPort = input.smtpCredentials?.port || Number(process.env.SMTP_PORT) || 587;
+  const smtpSecure =
+    input.smtpCredentials?.host
+      ? Boolean(input.smtpCredentials.secure)
+      : process.env.SMTP_SECURE === "true";
 
-  // If SMTP credentials are not configured in local environment, simulate gracefully
   if (!smtpUser || !smtpPass) {
+    if (input.requirePerLoginCredentials) {
+      return {
+        sent: false,
+        from: headers.from,
+        replyTo: headers.replyTo,
+        attachmentNames,
+        error:
+          "SMTP credentials are not saved for this login. Open Mailer Settings to configure your Gmail & App Password.",
+      };
+    }
     console.warn(
-      `[KSAC Mailer] SMTP credentials not configured; simulated email dispatch from ${headers.from} (Reply-To: ${headers.replyTo}) to ${headers.to}`
+      `[KSAC Mailer] SMTP credentials not configured; simulated email dispatch from ${headers.from} (Reply-To: ${headers.replyTo}) to ${headers.to} with ${attachmentNames.length} attachment(s): ${attachmentNames.join(", ") || "none"}`
     );
     return {
       sent: true,
       simulated: true,
       from: headers.from,
       replyTo: headers.replyTo,
+      attachmentNames,
     };
   }
 
   try {
-    const transporter = process.env.SMTP_HOST
-      ? nodemailer.createTransport({
-          host: process.env.SMTP_HOST,
-          port: Number(process.env.SMTP_PORT) || 587,
-          secure: process.env.SMTP_SECURE === "true",
-          auth: {
-            user: smtpUser,
-            pass: smtpPass,
-          },
-        })
-      : nodemailer.createTransport({
-          service: "gmail",
-          auth: {
-            user: smtpUser,
-            pass: smtpPass,
-          },
-        });
+    const transporter = createSmtpTransporter({
+      user: smtpUser,
+      pass: smtpPass,
+      host: smtpHost || undefined,
+      port: smtpPort,
+      secure: smtpSecure,
+    });
 
     await transporter.sendMail({
       from: headers.from,
@@ -146,6 +225,11 @@ export async function sendDepartmentRequirementEmail(
       subject: headers.subject,
       text: input.bodyText,
       html: input.bodyHtml,
+      attachments: (input.attachments || []).map((att) => ({
+        filename: att.filename,
+        content: att.content,
+        contentType: att.contentType,
+      })),
     });
 
     return {
@@ -153,6 +237,7 @@ export async function sendDepartmentRequirementEmail(
       simulated: false,
       from: headers.from,
       replyTo: headers.replyTo,
+      attachmentNames,
     };
   } catch (err: any) {
     console.error("[KSAC Mailer] Error sending department email:", err);
@@ -160,6 +245,7 @@ export async function sendDepartmentRequirementEmail(
       sent: false,
       from: headers.from,
       replyTo: headers.replyTo,
+      attachmentNames,
       error: err?.message || "SMTP delivery failed",
     };
   }

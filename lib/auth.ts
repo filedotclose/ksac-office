@@ -64,6 +64,7 @@ export async function getUserFromToken(req?: Request): Promise<IUser | null> {
       rollNo: String(userObj.rollNo || ""),
       email: String(userObj.email || ""),
       role: userObj.role,
+      deanWing: userObj.deanWing ? String(userObj.deanWing) : undefined,
       department: userObj.department ? String(userObj.department) : undefined,
       hostel: userObj.hostel ? String(userObj.hostel) : "KP-7A",
       isSocietyLead: Boolean(userObj.isSocietyLead),

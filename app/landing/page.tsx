@@ -263,7 +263,7 @@ export default function LandingPage() {
     <div className="relative min-h-screen flex flex-col bg-zinc-50 text-zinc-900">
       {currentUser && <Navbar user={currentUser} onLogout={handleLogout} />}
 
-      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-28 sm:pt-28 md:pt-32 pb-12 sm:pb-16 w-full space-y-12">
+      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-12 sm:pb-16 w-full space-y-12">
         {/* Hero Overview */}
         <section className="max-w-4xl space-y-5 animate-entrance">
           <div className="flex flex-wrap items-center gap-2.5">

@@ -123,22 +123,40 @@ export function generateProposalDocumentHtml(
     }
     @media screen {
       body {
-        padding: 24px;
-        background: #f8fafc;
+        padding: 28px 16px;
+        background: #e4e4e7;
       }
       .ksac-doc-container {
-        max-width: 820px;
+        max-width: 794px;
         margin: 0 auto;
-        background: #ffffff;
-        padding: 40px 48px;
-        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
-        border: 1px solid #e2e8f0;
-        border-radius: 6px;
+        background: transparent;
       }
-      .ksac-screen-page-divider {
-        margin: 36px -48px;
-        border: 0;
-        border-top: 1px dashed #cbd5e1;
+      .ksac-topic-page {
+        display: flex;
+        flex-direction: column;
+        background: #ffffff;
+        color: #000000;
+        padding: 44px 52px 32px;
+        margin-bottom: 28px;
+        min-height: 1080px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+        border: 1px solid #d4d4d8;
+        border-radius: 4px;
+        position: relative;
+      }
+      .ksac-topic-body {
+        flex: 1;
+      }
+      .ksac-page-card-footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 24px;
+        padding-top: 8px;
+        border-top: 1px solid #e4e4e7;
+        font-size: 8.5pt;
+        color: #52525b;
+        font-family: Arial, Helvetica, sans-serif;
       }
     }
     @media print {
@@ -150,24 +168,37 @@ export function generateProposalDocumentHtml(
         max-width: 100% !important;
         margin: 0 !important;
         padding: 0 !important;
+        background: #ffffff !important;
+      }
+      .ksac-topic-page {
+        display: block !important;
+        min-height: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
         box-shadow: none !important;
         border: none !important;
         border-radius: 0 !important;
       }
-      .ksac-screen-page-divider {
+      .ksac-page-card-footer {
         display: none !important;
       }
     }
 
-    .ksac-doc-page {
-      background: #ffffff;
-      color: #000000;
-      position: relative;
-    }
     .ksac-page-break {
       page-break-before: always;
       break-before: page;
-      padding-top: 8px;
+    }
+    .ksac-subpage-context {
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 6px;
+      margin-bottom: 12px;
+      font-size: 9.5pt;
+      font-weight: 700;
+      color: #1e293b;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
     }
 
     /* Formal Letterhead Header */
@@ -441,12 +472,10 @@ export function generateProposalDocumentHtml(
       background-color: #fafafa;
     }
 
-    /* Standalone Budget Page */
+    /* Standalone Budget Page (allows natural overflow across pages while keeping signatories together) */
     .ksac-budget-standalone-page {
       page-break-before: always;
       break-before: page;
-      page-break-inside: avoid;
-      break-inside: avoid;
     }
     .ksac-budget-title-block {
       text-align: center;
@@ -490,11 +519,14 @@ export function generateProposalDocumentHtml(
 </head>
 <body>
   <div class="ksac-doc-container">
+    ${(() => {
+      const renderSubpageContext = (topicLabel: string) => `
+      <div class="ksac-subpage-context">
+        <span>${proposal.eventName || "KSAC Event"} &mdash; ${proposal.society || "KSAC"}</span>
+        <span>${topicLabel} | ${proposal.dateDisplay || proposal.startDate || "Upcoming"}</span>
+      </div>`;
 
-    <!-- ==================== PAGE 1: OFFICIAL NOTESHEET ==================== -->
-    <div class="ksac-doc-page">
-      ${renderHeader()}
-
+      const notesheetBody = `
       <div class="ksac-notesheet-heading">NOTESHEET</div>
 
       <div class="ksac-notesheet-date">
@@ -512,8 +544,8 @@ export function generateProposalDocumentHtml(
         Sub: Proposal &amp; Budget approval for <span class="ksac-subject-underline">&ldquo;${
           proposal.eventName || "Event"
         }&rdquo;</span>${proposal.tagline ? ` (${proposal.tagline})` : ""} event on <span>${
-    proposal.dateDisplay || proposal.startDate || "Upcoming"
-  }</span> (${proposal.society || "KSAC"} Society under KSAC).
+        proposal.dateDisplay || proposal.startDate || "Upcoming"
+      }</span> (${proposal.society || "KSAC"} Society under KSAC).
       </div>
 
       <div class="ksac-salutation">Respected Sir,</div>
@@ -523,7 +555,9 @@ export function generateProposalDocumentHtml(
           proposal.notesheetIntro ||
           `The <strong>KIIT ${
             proposal.society || "KSAC"
-          } Society</strong> under the <strong>KIIT Student Activity Centre (KSAC)</strong> has planned to organize an <strong>${(
+          } Society</strong> under the <strong>KIIT Student Activity Centre (KSAC)</strong> has planned to organize ${
+            ["OFFLINE", "ONLINE"].includes((proposal.eventMode || "OFFLINE").toUpperCase()) ? "an" : "a"
+          } <strong>${(
             proposal.eventMode || "OFFLINE"
           ).toLowerCase()}</strong> event titled <strong>&ldquo;${
             proposal.eventName || "Event"
@@ -566,9 +600,7 @@ export function generateProposalDocumentHtml(
 
       <div class="ksac-thanks-regards">Thanks &amp; Regards,</div>
 
-      <!-- Notesheet Signatories -->
       <div class="ksac-notesheet-sig-row">
-        <!-- Associate Dean KSAC (Left) -->
         <div class="ksac-notesheet-sig-cell">
           <div class="ksac-sig-space"></div>
           <div class="ksac-sig-underline">
@@ -581,7 +613,6 @@ export function generateProposalDocumentHtml(
           </div>
         </div>
 
-        <!-- Pro-VC / Registrar Approval (Right) -->
         <div class="ksac-notesheet-sig-cell">
           <div class="ksac-approved-by-label">Approved By:</div>
           <div class="ksac-sig-space" style="height: 20px;"></div>
@@ -597,16 +628,9 @@ export function generateProposalDocumentHtml(
             }</div>
           </div>
         </div>
-      </div>
-    </div>
+      </div>`;
 
-    <!-- Screen-only divider (hidden during print) -->
-    <hr class="ksac-screen-page-divider" />
-
-    <!-- ==================== PAGE 2: DETAILED PROPOSAL & REQUIREMENTS ==================== -->
-    <div class="ksac-doc-page ksac-page-break">
-      ${renderHeader()}
-
+      const detailsBody = `
       <div class="ksac-proposal-header-block">
         <div class="ksac-proposal-title">
           Proposal for ${proposal.eventName || "Event"}
@@ -617,12 +641,11 @@ export function generateProposalDocumentHtml(
         </div>
         <div class="ksac-proposal-meta">
           Event Date : ${proposal.dateDisplay || proposal.startDate || "Upcoming"} &nbsp;|&nbsp; Venue : ${
-    proposal.venueCampus || "KIIT Campus"
-  }
+        proposal.venueCampus || "KIIT Campus"
+      }
         </div>
       </div>
 
-      <!-- 1. Background -->
       ${
         proposal.background
           ? `
@@ -631,11 +654,10 @@ export function generateProposalDocumentHtml(
           : ""
       }
 
-      <!-- Target Audience & Guidelines -->
       ${
         enabled.includes("GUIDELINES") && proposal.guidelines
           ? `
-      <div style="margin: 8px 0 12px 0;">
+      <div style="margin: 10px 0 14px 0;">
         <h4 class="ksac-subsec-title">Target Audience &amp; Eligibility:</h4>
         <ul class="ksac-list">
           ${
@@ -668,11 +690,10 @@ export function generateProposalDocumentHtml(
           : ""
       }
 
-      <!-- 2. Objective -->
       ${
         Array.isArray(proposal.objectives) && proposal.objectives.length > 0
           ? `
-      <div style="margin-bottom: 12px;">
+      <div style="margin-bottom: 14px;">
         <h3 class="ksac-sec-title">${sectionCounter++}. Objective :-</h3>
         <ul class="ksac-list">
           ${proposal.objectives
@@ -683,289 +704,308 @@ export function generateProposalDocumentHtml(
           : ""
       }
 
-      <!-- 3. Event Format / Sub-Events -->
-      ${
+      <div style="margin-top: 14px;">
+        <h3 class="ksac-sec-title">${sectionCounter++}. Operational Summary :-</h3>
+        <p class="ksac-body-p">
+          ${
+            proposal.summary ||
+            `These arrangements are essential to ensure <strong>${
+              proposal.eventName || "the event"
+            }</strong> runs smoothly and reflects well on <strong>${
+              proposal.society || "KSAC"
+            }</strong>, <strong>KSAC</strong>, and <strong>KIIT Deemed to be University</strong>. Detailed event rounds, departmental requisitions, and the dedicated budget statement follow on subsequent pages.`
+          }
+        </p>
+      </div>`;
+
+      const hasSubEvents =
         enabled.includes("SUB_EVENTS") &&
         (proposal.eventFormatSummary ||
-          (Array.isArray(proposal.subEvents) && proposal.subEvents.length > 0))
-          ? `
-      <div style="margin-bottom: 14px;">
-        <h3 class="ksac-sec-title">${sectionCounter++}. Event Format &amp; Structure :-</h3>
-        ${
-          proposal.eventFormatSummary
-            ? `<p class="ksac-body-p">${proposal.eventFormatSummary}</p>`
-            : ""
-        }
-        ${
-          Array.isArray(proposal.subEvents)
-            ? proposal.subEvents
-                .map(
-                  (se: any, idx: number) => `
-          <div style="margin-bottom: 8px;">
-            <div style="font-weight: bold;">
-              Event ${idx + 1} - ${se.name || "Session"}
-              ${se.dayLabel ? ` - ${se.dayLabel}` : ""}
-              ${se.date ? ` - ${se.date}` : ""}
-              ${se.timings ? ` [${se.timings}]` : ""}
-            </div>
-            ${se.description ? `<p class="ksac-body-p" style="margin-top: 2px;">${se.description}</p>` : ""}
-          </div>`
-                )
-                .join("")
-            : ""
-        }
-      </div>`
+          (Array.isArray(proposal.subEvents) && proposal.subEvents.length > 0));
+
+      const subEventsBody = hasSubEvents
+        ? `
+      ${renderSubpageContext("Event Format & Schedule")}
+      <h3 class="ksac-sec-title">${sectionCounter++}. Event Format &amp; Structure :-</h3>
+      ${
+        proposal.eventFormatSummary
+          ? `<p class="ksac-body-p" style="margin-bottom: 10px;">${proposal.eventFormatSummary}</p>`
           : ""
       }
-
-      <!-- 4. Departmental & Venue Requirements -->
       ${
+        Array.isArray(proposal.subEvents)
+          ? proposal.subEvents
+              .map(
+                (se: any, idx: number) => `
+        <div style="margin-bottom: 10px; padding: 8px 10px; border: 1px solid #cbd5e1; background: #f8fafc;">
+          <div style="font-weight: bold;">
+            Event ${idx + 1} - ${se.name || "Session"}
+            ${se.dayLabel ? ` - ${se.dayLabel}` : ""}
+            ${se.date ? ` - ${se.date}` : ""}
+            ${se.timings ? ` [${se.timings}]` : ""}
+          </div>
+          ${se.description ? `<p class="ksac-body-p" style="margin-top: 3px; margin-bottom: 0;">${se.description}</p>` : ""}
+        </div>`
+              )
+              .join("")
+          : ""
+      }`
+        : "";
+
+      const hasInfraReqs =
         (enabled.includes("VENUE") && Array.isArray(proposal.venueRequirements) && proposal.venueRequirements.length > 0) ||
         (enabled.includes("TECHNICAL") && Array.isArray(proposal.technicalRequirements) && proposal.technicalRequirements.length > 0) ||
-        (enabled.includes("FOOD") && Array.isArray(proposal.foodRequirements) && proposal.foodRequirements.length > 0) ||
-        (enabled.includes("MARKETING") && Array.isArray(proposal.marketingRequirements) && proposal.marketingRequirements.length > 0) ||
-        (enabled.includes("SECURITY") && Array.isArray(proposal.securityRequirements) && proposal.securityRequirements.length > 0) ||
-        (enabled.includes("FELICITATION") && Array.isArray(proposal.felicitationRequirements) && proposal.felicitationRequirements.length > 0)
+        (enabled.includes("FOOD") && Array.isArray(proposal.foodRequirements) && proposal.foodRequirements.length > 0);
+
+      const infraBody = hasInfraReqs
+        ? `
+      ${renderSubpageContext("Venue, Technical & Hospitality Requirements")}
+      <h3 class="ksac-sec-title">${sectionCounter++}. Campus Infrastructure, Technical &amp; Catering Requirements :-</h3>
+
+      ${
+        enabled.includes("VENUE") && Array.isArray(proposal.venueRequirements) && proposal.venueRequirements.length > 0
           ? `
       <div style="margin-bottom: 14px;">
-        <h3 class="ksac-sec-title">${sectionCounter++}. Operational &amp; Campus Requirements</h3>
-
-        <!-- A. Venue Requirements -->
-        ${
-          enabled.includes("VENUE") && Array.isArray(proposal.venueRequirements) && proposal.venueRequirements.length > 0
-            ? `
-        <div style="margin-bottom: 10px;">
-          <h4 class="ksac-subsec-title">A. Venue Requirements</h4>
-          <table class="ksac-table">
-            <thead>
-              <tr>
-                <th style="width: 45px;">Sl. No.</th>
-                <th style="width: 105px;">Date</th>
-                <th style="width: 90px;">Campus</th>
-                <th style="width: 110px;">Timings</th>
-                <th style="width: 110px;">Venue</th>
-                <th style="width: 60px;">Quantity</th>
-                <th>Details / Purpose</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${proposal.venueRequirements
-                .map(
-                  (v: any, idx: number) => `
-              <tr>
-                <td style="text-align: center;">${idx + 1}</td>
-                <td>${v.date || "-"}</td>
-                <td>${v.campus || "-"}</td>
-                <td>${v.timings || "-"}</td>
-                <td>${v.venueType || "-"}</td>
-                <td style="text-align: center;">${v.quantity || "-"}</td>
-                <td>${v.details || "-"}</td>
-              </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`
-            : ""
-        }
-
-        <!-- B. Technical Requirements -->
-        ${
-          enabled.includes("TECHNICAL") && Array.isArray(proposal.technicalRequirements) && proposal.technicalRequirements.length > 0
-            ? `
-        <div style="margin-bottom: 10px;">
-          <h4 class="ksac-subsec-title">B. Technical &amp; Electrical Requirements</h4>
-          <table class="ksac-table">
-            <thead>
-              <tr>
-                <th style="width: 45px;">Sl. No.</th>
-                <th style="width: 115px;">Dates</th>
-                <th style="width: 110px;">Timings</th>
-                <th style="width: 110px;">Venue</th>
-                <th style="width: 160px;">Requirements</th>
-                <th style="width: 60px;">Quantity</th>
-                <th>Details / Purpose</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${proposal.technicalRequirements
-                .map(
-                  (t: any, idx: number) => `
-              <tr>
-                <td style="text-align: center;">${idx + 1}</td>
-                <td>${t.date || "-"}</td>
-                <td>${t.timings || "-"}</td>
-                <td>${t.venue || "-"}</td>
-                <td>${t.item || "-"}</td>
-                <td style="text-align: center;">${t.quantity || "-"}</td>
-                <td>${t.details || "-"}</td>
-              </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`
-            : ""
-        }
-
-        <!-- C. Food Requirements -->
-        ${
-          enabled.includes("FOOD") && Array.isArray(proposal.foodRequirements) && proposal.foodRequirements.length > 0
-            ? `
-        <div style="margin-bottom: 10px;">
-          <h4 class="ksac-subsec-title">C. Accommodation &amp; Food Requirements</h4>
-          <table class="ksac-table">
-            <thead>
-              <tr>
-                <th style="width: 45px;">Sl. No.</th>
-                <th style="width: 130px;">Dates</th>
-                <th style="width: 180px;">Requirements</th>
-                <th style="width: 75px;">Quantity</th>
-                <th>Details / Purpose</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${proposal.foodRequirements
-                .map(
-                  (f: any, idx: number) => `
-              <tr>
-                <td style="text-align: center;">${idx + 1}</td>
-                <td>${f.date || "-"}</td>
-                <td>${f.item || "-"}</td>
-                <td style="text-align: center;">${f.quantity || "-"}</td>
-                <td>${f.details || "-"}</td>
-              </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`
-            : ""
-        }
-
-        <!-- D. Marketing Requirements -->
-        ${
-          enabled.includes("MARKETING") && Array.isArray(proposal.marketingRequirements) && proposal.marketingRequirements.length > 0
-            ? `
-        <div style="margin-bottom: 10px;">
-          <h4 class="ksac-subsec-title">D. Marketing &amp; Logistics Requirements</h4>
-          <table class="ksac-table">
-            <thead>
-              <tr>
-                <th style="width: 45px;">Sl. No.</th>
-                <th style="width: 130px;">Date / Interval</th>
-                <th style="width: 180px;">Items / Requirements</th>
-                <th style="width: 110px;">Campus</th>
-                <th>Details / Purpose</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${proposal.marketingRequirements
-                .map(
-                  (m: any, idx: number) => `
-              <tr>
-                <td style="text-align: center;">${idx + 1}</td>
-                <td>${
-                  m.startDate && m.endDate && m.startDate !== m.endDate
-                    ? `${m.startDate} - ${m.endDate}`
-                    : m.startDate || proposal.dateDisplay || "-"
-                }</td>
-                <td>${m.item || "-"}</td>
-                <td>${m.campus || "-"}</td>
-                <td>${m.details || "-"}</td>
-              </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`
-            : ""
-        }
-
-        <!-- E. Security & Crowd Management Requirements -->
-        ${
-          enabled.includes("SECURITY") && Array.isArray(proposal.securityRequirements) && proposal.securityRequirements.length > 0
-            ? `
-        <div style="margin-bottom: 10px;">
-          <h4 class="ksac-subsec-title">E. Security &amp; Crowd Management Requirements</h4>
-          <table class="ksac-table">
-            <thead>
-              <tr>
-                <th style="width: 45px;">Sl. No.</th>
-                <th style="width: 110px;">Date</th>
-                <th style="width: 100px;">Timings</th>
-                <th style="width: 100px;">Campus / Gate</th>
-                <th style="width: 180px;">Security Requisition</th>
-                <th style="width: 65px;">Guards</th>
-                <th>Access &amp; Crowd Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${proposal.securityRequirements
-                .map(
-                  (s: any, idx: number) => `
-              <tr>
-                <td style="text-align: center;">${idx + 1}</td>
-                <td>${s.date || "-"}</td>
-                <td>${s.timings || "-"}</td>
-                <td>${s.campus || proposal.venueCampus || "-"}</td>
-                <td>${s.securityType || s.item || "Security Guards"}</td>
-                <td style="text-align: center;">${s.quantity || "1"}</td>
-                <td>${s.details || "-"}</td>
-              </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`
-            : ""
-        }
-
-        <!-- F. Felicitation Material Requirements -->
-        ${
-          enabled.includes("FELICITATION") && Array.isArray(proposal.felicitationRequirements) && proposal.felicitationRequirements.length > 0
-            ? `
-        <div style="margin-bottom: 10px;">
-          <h4 class="ksac-subsec-title">F. Dignitary Felicitation &amp; Hospitality Protocol Material</h4>
-          <table class="ksac-table">
-            <thead>
-              <tr>
-                <th style="width: 45px;">Sl. No.</th>
-                <th style="width: 110px;">Date</th>
-                <th style="width: 200px;">Felicitation Item / Material</th>
-                <th style="width: 65px;">Quantity</th>
-                <th style="width: 180px;">Recipient Dignitary</th>
-                <th>Specifications / Notes</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${proposal.felicitationRequirements
-                .map(
-                  (f: any, idx: number) => `
-              <tr>
-                <td style="text-align: center;">${idx + 1}</td>
-                <td>${f.date || "-"}</td>
-                <td>${f.item || "-"}</td>
-                <td style="text-align: center;">${f.quantity || "1"}</td>
-                <td>${f.recipientDignitary || "Dignitary / Guest"}</td>
-                <td>${f.details || "-"}</td>
-              </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>`
-            : ""
-        }
+        <h4 class="ksac-subsec-title">A. Venue Requirements</h4>
+        <table class="ksac-table">
+          <thead>
+            <tr>
+              <th style="width: 45px;">Sl. No.</th>
+              <th style="width: 105px;">Date</th>
+              <th style="width: 90px;">Campus</th>
+              <th style="width: 110px;">Timings</th>
+              <th style="width: 110px;">Venue</th>
+              <th style="width: 60px;">Quantity</th>
+              <th>Details / Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${proposal.venueRequirements
+              .map(
+                (v: any, idx: number) => `
+            <tr>
+              <td style="text-align: center;">${idx + 1}</td>
+              <td>${v.date || "-"}</td>
+              <td>${v.campus || "-"}</td>
+              <td>${v.timings || "-"}</td>
+              <td>${v.venueType || "-"}</td>
+              <td style="text-align: center;">${v.quantity || "-"}</td>
+              <td>${v.details || "-"}</td>
+            </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
       </div>`
           : ""
       }
 
-      <!-- 5. Sponsors & Memorandum of Understanding (MoU) -->
       ${
-        enabled.includes("SPONSORS") && Array.isArray(proposal.sponsors) && proposal.sponsors.length > 0
+        enabled.includes("TECHNICAL") && Array.isArray(proposal.technicalRequirements) && proposal.technicalRequirements.length > 0
           ? `
       <div style="margin-bottom: 14px;">
+        <h4 class="ksac-subsec-title">B. Technical &amp; Electrical Requirements</h4>
+        <table class="ksac-table">
+          <thead>
+            <tr>
+              <th style="width: 45px;">Sl. No.</th>
+              <th style="width: 115px;">Dates</th>
+              <th style="width: 110px;">Timings</th>
+              <th style="width: 110px;">Venue</th>
+              <th style="width: 160px;">Requirements</th>
+              <th style="width: 60px;">Quantity</th>
+              <th>Details / Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${proposal.technicalRequirements
+              .map(
+                (t: any, idx: number) => `
+            <tr>
+              <td style="text-align: center;">${idx + 1}</td>
+              <td>${t.date || "-"}</td>
+              <td>${t.timings || "-"}</td>
+              <td>${t.venue || "-"}</td>
+              <td>${t.item || "-"}</td>
+              <td style="text-align: center;">${t.quantity || "-"}</td>
+              <td>${t.details || "-"}</td>
+            </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+          : ""
+      }
+
+      ${
+        enabled.includes("FOOD") && Array.isArray(proposal.foodRequirements) && proposal.foodRequirements.length > 0
+          ? `
+      <div style="margin-bottom: 12px;">
+        <h4 class="ksac-subsec-title">C. Accommodation &amp; Food Requirements</h4>
+        <table class="ksac-table">
+          <thead>
+            <tr>
+              <th style="width: 45px;">Sl. No.</th>
+              <th style="width: 130px;">Dates</th>
+              <th style="width: 180px;">Requirements</th>
+              <th style="width: 75px;">Quantity</th>
+              <th>Details / Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${proposal.foodRequirements
+              .map(
+                (f: any, idx: number) => `
+            <tr>
+              <td style="text-align: center;">${idx + 1}</td>
+              <td>${f.date || "-"}</td>
+              <td>${f.item || "-"}</td>
+              <td style="text-align: center;">${f.quantity || "-"}</td>
+              <td>${f.details || "-"}</td>
+            </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+          : ""
+      }`
+        : "";
+
+      const hasAdminProtocolReqs =
+        (enabled.includes("MARKETING") && Array.isArray(proposal.marketingRequirements) && proposal.marketingRequirements.length > 0) ||
+        (enabled.includes("SECURITY") && Array.isArray(proposal.securityRequirements) && proposal.securityRequirements.length > 0) ||
+        (enabled.includes("FELICITATION") && Array.isArray(proposal.felicitationRequirements) && proposal.felicitationRequirements.length > 0);
+
+      const adminProtocolBody = hasAdminProtocolReqs
+        ? `
+      ${renderSubpageContext("Publicity, Campus Security & Protocol")}
+      <h3 class="ksac-sec-title">${sectionCounter++}. Publicity, Campus Security &amp; Protocol Requisitions :-</h3>
+
+      ${
+        enabled.includes("MARKETING") && Array.isArray(proposal.marketingRequirements) && proposal.marketingRequirements.length > 0
+          ? `
+      <div style="margin-bottom: 14px;">
+        <h4 class="ksac-subsec-title">Marketing &amp; Logistics Requirements</h4>
+        <table class="ksac-table">
+          <thead>
+            <tr>
+              <th style="width: 45px;">Sl. No.</th>
+              <th style="width: 130px;">Date / Interval</th>
+              <th style="width: 180px;">Items / Requirements</th>
+              <th style="width: 110px;">Campus</th>
+              <th>Details / Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${proposal.marketingRequirements
+              .map(
+                (m: any, idx: number) => `
+            <tr>
+              <td style="text-align: center;">${idx + 1}</td>
+              <td>${
+                m.startDate && m.endDate && m.startDate !== m.endDate
+                  ? `${m.startDate} - ${m.endDate}`
+                  : m.startDate || proposal.dateDisplay || "-"
+              }</td>
+              <td>${m.item || "-"}</td>
+              <td>${m.campus || "-"}</td>
+              <td>${m.details || "-"}</td>
+            </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+          : ""
+      }
+
+      ${
+        enabled.includes("SECURITY") && Array.isArray(proposal.securityRequirements) && proposal.securityRequirements.length > 0
+          ? `
+      <div style="margin-bottom: 14px;">
+        <h4 class="ksac-subsec-title">Security &amp; Crowd Management Requirements</h4>
+        <table class="ksac-table">
+          <thead>
+            <tr>
+              <th style="width: 45px;">Sl. No.</th>
+              <th style="width: 110px;">Date</th>
+              <th style="width: 100px;">Timings</th>
+              <th style="width: 100px;">Campus / Gate</th>
+              <th style="width: 180px;">Security Requisition</th>
+              <th style="width: 65px;">Guards</th>
+              <th>Access &amp; Crowd Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${proposal.securityRequirements
+              .map(
+                (s: any, idx: number) => `
+            <tr>
+              <td style="text-align: center;">${idx + 1}</td>
+              <td>${s.date || "-"}</td>
+              <td>${s.timings || "-"}</td>
+              <td>${s.campus || proposal.venueCampus || "-"}</td>
+              <td>${s.securityType || s.item || "Security Guards"}</td>
+              <td style="text-align: center;">${s.quantity || "1"}</td>
+              <td>${s.details || "-"}</td>
+            </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+          : ""
+      }
+
+      ${
+        enabled.includes("FELICITATION") && Array.isArray(proposal.felicitationRequirements) && proposal.felicitationRequirements.length > 0
+          ? `
+      <div style="margin-bottom: 12px;">
+        <h4 class="ksac-subsec-title">Dignitary Felicitation &amp; Hospitality Protocol Material</h4>
+        <table class="ksac-table">
+          <thead>
+            <tr>
+              <th style="width: 45px;">Sl. No.</th>
+              <th style="width: 110px;">Date</th>
+              <th style="width: 200px;">Felicitation Item / Material</th>
+              <th style="width: 65px;">Quantity</th>
+              <th style="width: 180px;">Recipient Dignitary</th>
+              <th>Specifications / Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${proposal.felicitationRequirements
+              .map(
+                (f: any, idx: number) => `
+            <tr>
+              <td style="text-align: center;">${idx + 1}</td>
+              <td>${f.date || "-"}</td>
+              <td>${f.item || "-"}</td>
+              <td style="text-align: center;">${f.quantity || "1"}</td>
+              <td>${f.recipientDignitary || "Dignitary / Guest"}</td>
+              <td>${f.details || "-"}</td>
+            </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>`
+          : ""
+      }`
+        : "";
+
+      const hasSponsors = enabled.includes("SPONSORS") && Array.isArray(proposal.sponsors) && proposal.sponsors.length > 0;
+      const hasBranding = Boolean(proposal.bannerDetails?.fileName || proposal.posterDetails?.fileName);
+      const sponsorsAndBrandingBody =
+        hasSponsors || hasBranding
+          ? `
+      ${renderSubpageContext("Sponsorships & Promotional Branding")}
+      ${
+        hasSponsors
+          ? `
+      <div style="margin-bottom: 16px;">
         <h3 class="ksac-sec-title">${sectionCounter++}. Event Sponsors &amp; Memorandum of Understanding (MoU) :-</h3>
         <table class="ksac-table">
           <thead>
@@ -996,9 +1036,8 @@ export function generateProposalDocumentHtml(
           : ""
       }
 
-      <!-- 6. Promotional Banners & Posters Specifications -->
       ${
-        proposal.bannerDetails?.fileName || proposal.posterDetails?.fileName
+        hasBranding
           ? `
       <div style="margin-bottom: 14px;">
         <h3 class="ksac-sec-title">${sectionCounter++}. Promotional Branding &amp; Printing Specifications :-</h3>
@@ -1038,32 +1077,10 @@ export function generateProposalDocumentHtml(
         </table>
       </div>`
           : ""
-      }
+      }`
+          : "";
 
-      <!-- 7. Proposal Operational Summary -->
-      <div style="margin-top: 14px;">
-        <h3 class="ksac-sec-title">${sectionCounter++}. Operational Summary</h3>
-        <p class="ksac-body-p">
-          ${
-            proposal.summary ||
-            `These arrangements are essential to ensure <strong>${
-              proposal.eventName || "the event"
-            }</strong> runs smoothly and reflects well on <strong>${
-              proposal.society || "KSAC"
-            }</strong>, <strong>KSAC</strong>, and <strong>KIIT Deemed to be University</strong>. The complete financial breakdown and statutory approval signatures follow on the next dedicated budget page.`
-          }
-        </p>
-      </div>
-
-    </div>
-
-    <!-- Screen-only divider (hidden during print) -->
-    <hr class="ksac-screen-page-divider" />
-
-    <!-- ==================== PAGE 3: INDEPENDENT BUDGET & SIGNATORIES PAGE ==================== -->
-    <div class="ksac-doc-page ksac-budget-standalone-page">
-      ${renderHeader()}
-
+      const budgetBody = `
       <div class="ksac-budget-title-block">
         <div class="ksac-budget-title">
           OFFICIAL EVENT BUDGET &amp; EXPENDITURE STATEMENT
@@ -1076,14 +1093,13 @@ export function generateProposalDocumentHtml(
         </div>
       </div>
 
-      <!-- Itemized Budget Table -->
       ${
         enabled.includes("BUDGET") && Array.isArray(proposal.budgetItems) && proposal.budgetItems.length > 0
           ? `
-      <div style="margin-bottom: 10px;">
+      <div style="margin-bottom: 12px;">
         ${
           proposal.includeGstNote !== false
-            ? `<p style="font-size: 9pt; font-style: italic; margin: 0 0 5px 0;">(N.B. The budget distribution provided below is calculated prior to the inclusion of Goods and Services Tax (GST). Applicable GST, in accordance with prevailing Government Regulations, will be added, and the final cost may vary.)</p>`
+            ? `<p style="font-size: 9pt; font-style: italic; margin: 0 0 6px 0;">(N.B. The budget distribution provided below is calculated prior to the inclusion of Goods and Services Tax (GST). Applicable GST, in accordance with prevailing Government Regulations, will be added, and the final cost may vary.)</p>`
             : ""
         }
         <table class="ksac-table">
@@ -1129,11 +1145,10 @@ export function generateProposalDocumentHtml(
       </div>`
       }
 
-      <!-- Revenue Model (if enabled) -->
       ${
         enabled.includes("REVENUE") && Array.isArray(proposal.revenueItems) && proposal.revenueItems.length > 0
           ? `
-      <div style="margin-bottom: 10px;">
+      <div style="margin-bottom: 12px;">
         <h4 class="ksac-subsec-title">Revenue Projections &amp; Self-Sponsorship:</h4>
         <table class="ksac-table">
           <thead>
@@ -1166,11 +1181,10 @@ export function generateProposalDocumentHtml(
           : ""
       }
 
-      <!-- Speaker Fee Breakdown (if enabled) -->
       ${
         enabled.includes("SPEAKER") && proposal.speakerDetails?.name
           ? `
-      <div style="margin-bottom: 10px;">
+      <div style="margin-bottom: 12px;">
         <h4 class="ksac-subsec-title">Speaker / Dignitary Honorarium &amp; Logistics:</h4>
         <div style="font-weight: bold; font-size: 10pt;">${proposal.speakerDetails.name} ${proposal.speakerDetails.title ? `(${proposal.speakerDetails.title})` : ""}</div>
         ${
@@ -1193,6 +1207,7 @@ export function generateProposalDocumentHtml(
             <tr>
               <td style="text-align: center;">${idx + 1}</td>
               <td>${f.particulars || "-"}</td>
+              <td style="text-align: center;">${f.quantity || "-"}</td>
               <td style="text-align: right;">${formatIndianCurrency(f.pricing || 0)}</td>
               <td style="text-align: right;">${formatIndianCurrency(f.total || 0)}</td>
             </tr>`
@@ -1212,8 +1227,7 @@ export function generateProposalDocumentHtml(
           : ""
       }
 
-      <!-- Official Multi-Signatory Footer Grid (STRICTLY ON THIS SAME BUDGET PAGE) -->
-      <div class="ksac-summary-and-signatures" style="margin-top: 18px;">
+      <div class="ksac-summary-and-signatures" style="margin-top: 20px;">
         <div style="font-weight: bold; font-size: 10pt; text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: 4px;">
           Official Requisition &amp; Budget Sanction Signatories:
         </div>
@@ -1248,9 +1262,38 @@ export function generateProposalDocumentHtml(
             )
             .join("")}
         </div>
-      </div>
+      </div>`;
 
-    </div>
+      const topicPages: Array<{ title: string; extraClass?: string; bodyHtml: string }> = [
+        { title: "Official Notesheet", bodyHtml: notesheetBody },
+        { title: "Event Proposal Details", bodyHtml: detailsBody },
+        ...(hasSubEvents ? [{ title: "Event Format & Schedule", bodyHtml: subEventsBody }] : []),
+        ...(hasInfraReqs ? [{ title: "Venue, Technical & Hospitality", bodyHtml: infraBody }] : []),
+        ...(hasAdminProtocolReqs ? [{ title: "Publicity, Security & Protocol", bodyHtml: adminProtocolBody }] : []),
+        ...(sponsorsAndBrandingBody ? [{ title: "Sponsors, MoU & Branding", bodyHtml: sponsorsAndBrandingBody }] : []),
+        {
+          title: "Budget & Signatories",
+          extraClass: "ksac-budget-standalone-page",
+          bodyHtml: budgetBody,
+        },
+      ];
+
+      return topicPages
+        .map(
+          (page, idx) => `
+    <div class="ksac-topic-page${idx > 0 ? " ksac-page-break" : ""}${page.extraClass ? ` ${page.extraClass}` : ""}">
+      ${renderHeader()}
+      <div class="ksac-topic-body">
+        ${page.bodyHtml}
+      </div>
+      <div class="ksac-page-card-footer">
+        <span>KIIT Student Activity Centre &bull; ${proposal.eventName || "Event Proposal"}</span>
+        <span>Page ${idx + 1} of ${topicPages.length} &mdash; ${page.title}</span>
+      </div>
+    </div>`
+        )
+        .join("\n");
+    })()}
   </div>
 
   ${

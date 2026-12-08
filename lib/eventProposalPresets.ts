@@ -3,6 +3,8 @@
  * Role Authorization Guards, and Department Requirement Extractor.
  */
 
+import { getSocietyWing, SocietyWing } from "./ksacSocieties";
+
 export interface SectionModuleOption {
   key: string;
   label: string;
@@ -536,6 +538,26 @@ export function isDocumentApprovedForPrint(status?: string): boolean {
   );
 }
 
+/**
+ * Proposals in the final completed stage or explicitly archived cannot be edited again.
+ */
+export function isProposalLockedFromEditing(
+  proposal: { status?: string; isArchived?: boolean } | null | undefined
+): boolean {
+  if (!proposal) return false;
+  return Boolean(proposal.isArchived) || proposal.status === "COMPLETED";
+}
+
+/**
+ * Finalized proposals (COMPLETED or REJECTED) can be archived to keep the active queue uncluttered.
+ */
+export function canArchiveProposal(
+  proposal: { status?: string; isArchived?: boolean } | null | undefined
+): boolean {
+  if (!proposal || proposal.isArchived) return false;
+  return proposal.status === "COMPLETED" || proposal.status === "REJECTED";
+}
+
 export function canUserDownloadProposal(
   user: { role?: string } | null | undefined,
   status?: string
@@ -545,18 +567,94 @@ export function canUserDownloadProposal(
   return isDocumentApprovedForPrint(status);
 }
 
+export interface BlankDepartmentSkeleton extends DepartmentDirectoryConfig {
+  ownerEmail: string;
+}
+
 /**
- * Resolves user display designation based on role, position, and society leadership.
+ * Initializes blank department directory entries for a fresh login email so no
+ * pre-filled institutional/other-user email addresses are shared across accounts.
+ */
+export function createBlankDepartmentDirectoryEntries(ownerEmail: string): BlankDepartmentSkeleton[] {
+  const cleanOwner = (ownerEmail || "").trim().toLowerCase();
+  return DEFAULT_DEPARTMENT_DIRECTORY.map((d) => ({
+    ...d,
+    ownerEmail: cleanOwner,
+    primaryEmail: "",
+    ccEmails: [],
+  }));
+}
+
+/**
+ * Updates unsent/failed department mail drafts matching categoryKey with a saved email,
+ * while preserving historical SENT dispatches untouched.
+ */
+export function syncDirectoryEmailToProposalMails(
+  mails: Array<{ categoryKey?: string; recipientEmail?: string; ccEmails?: string[]; status?: string }>,
+  categoryKey: string,
+  primaryEmail: string,
+  ccEmails: string[] = []
+): { updatedCount: number } {
+  if (!Array.isArray(mails) || !categoryKey) return { updatedCount: 0 };
+  const targetKey = categoryKey.trim().toUpperCase();
+  let updatedCount = 0;
+  for (const m of mails) {
+    if (!m || (m.categoryKey || "").toUpperCase() !== targetKey) continue;
+    if (m.status === "SENT") continue;
+    m.recipientEmail = primaryEmail;
+    m.ccEmails = [...ccEmails];
+    updatedCount++;
+  }
+  return { updatedCount };
+}
+
+/**
+ * Resolves a Dean or Superadmin's society wing scope ("TECHNICAL" | "NON_TECHNICAL" | "ALL").
+ */
+export function getUserDeanWing(user: {
+  role?: string;
+  deanWing?: SocietyWing | "ALL" | string;
+} | null | undefined): SocietyWing | "ALL" {
+  if (!user) return "ALL";
+  if (user.role === "superadmin" || user.role === "ksac_admin") return "ALL";
+  if (user.role === "dean") {
+    if (user.deanWing === "TECHNICAL") return "TECHNICAL";
+    if (user.deanWing === "NON_TECHNICAL") return "NON_TECHNICAL";
+  }
+  return "ALL";
+}
+
+/**
+ * Checks whether a Dean / Superadmin / KSAC Admin is permitted to manage a given society's wing.
+ */
+export function canDeanAccessSociety(
+  user: { role?: string; deanWing?: SocietyWing | "ALL" | string } | null | undefined,
+  societyName: string
+): boolean {
+  if (!user) return false;
+  const wing = getUserDeanWing(user);
+  if (wing === "ALL") return true;
+  if (!societyName || !societyName.trim()) return false;
+  return getSocietyWing(societyName) === wing;
+}
+
+/**
+ * Resolves user display designation based on role, wing, position, and society leadership.
  */
 export function getUserDesignation(user: {
   role?: string;
+  deanWing?: SocietyWing | "ALL" | string;
   isSocietyLead?: boolean;
   position?: string;
   society?: string;
 } | null | undefined): string {
   if (!user) return "Guest";
   if (user.role === "superadmin") return "Superadmin";
-  if (user.role === "dean") return "Dean KSAC";
+  if (user.role === "dean") {
+    if (user.deanWing === "TECHNICAL") return "Dean KSAC (Technical)";
+    if (user.deanWing === "NON_TECHNICAL") return "Dean KSAC (Non-Technical)";
+    return "Dean KSAC";
+  }
   if (user.role === "ksac_admin" || user.role === "admin" || user.role === "ksac") {
     return "KSAC Admin";
   }
@@ -753,10 +851,124 @@ export interface GeneratedDepartmentMail {
   subject: string;
   bodyText: string;
   bodyHtml: string;
+  customNote?: string;
+  includedAttachments?: string[];
+  sentAttachments?: string[];
   status: "PENDING" | "SENT" | "FAILED";
   itemCount: number;
   fromAddress?: string;
   replyToAddress?: string;
+}
+
+export interface DepartmentMailAttachmentOption {
+  id: string;
+  label: string;
+  filename: string;
+  contentType: string;
+  source: "PROPOSAL_HTML" | "SIGNED_COPY" | "BANNER" | "POSTER" | "MOU";
+  defaultForCategory: boolean;
+  dataUrl?: string;
+}
+
+export function resolveDepartmentAttachmentCatalog(
+  proposal: any,
+  categoryKey: string
+): DepartmentMailAttachmentOption[] {
+  const cat = (categoryKey || "").toUpperCase();
+  const cleanEvent = String(proposal?.eventName || "KSAC_Event")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+  const options: DepartmentMailAttachmentOption[] = [
+    {
+      id: "PROPOSAL_HTML",
+      label: "Official Proposal & Notesheet (A4 Print Copy)",
+      filename: `${cleanEvent || "KSAC_Event"}_Official_Proposal_Document.html`,
+      contentType: "text/html",
+      source: "PROPOSAL_HTML",
+      defaultForCategory: true,
+    },
+  ];
+
+  if (proposal?.signedSoftcopy?.dataUrl) {
+    options.push({
+      id: "SIGNED_COPY",
+      label: "Signed Hardcopy Approval Scan",
+      filename: proposal.signedSoftcopy.fileName || `${cleanEvent}_Signed_Copy.pdf`,
+      contentType: proposal.signedSoftcopy.mimeType || "application/pdf",
+      source: "SIGNED_COPY",
+      defaultForCategory: true,
+      dataUrl: proposal.signedSoftcopy.dataUrl,
+    });
+  }
+
+  if (proposal?.bannerDetails?.dataUrl) {
+    options.push({
+      id: "BANNER",
+      label: `Event Banner Design (${proposal.bannerDetails.dimensions || "Flex"})`,
+      filename: proposal.bannerDetails.fileName || `${cleanEvent}_Banner.png`,
+      contentType: proposal.bannerDetails.mimeType || "image/png",
+      source: "BANNER",
+      defaultForCategory: cat === "MARKETING" || cat === "FINANCE",
+      dataUrl: proposal.bannerDetails.dataUrl,
+    });
+  }
+
+  if (proposal?.posterDetails?.dataUrl) {
+    options.push({
+      id: "POSTER",
+      label: `Event Poster Design (${proposal.posterDetails.format || "Print"})`,
+      filename: proposal.posterDetails.fileName || `${cleanEvent}_Poster.png`,
+      contentType: proposal.posterDetails.mimeType || "image/png",
+      source: "POSTER",
+      defaultForCategory: cat === "MARKETING" || cat === "FINANCE",
+      dataUrl: proposal.posterDetails.dataUrl,
+    });
+  }
+
+  if (Array.isArray(proposal?.sponsors)) {
+    proposal.sponsors.forEach((sp: any, idx: number) => {
+      if (sp?.mouDataUrl) {
+        options.push({
+          id: `MOU_${idx}`,
+          label: `Sponsor MoU (${sp.name || `Sponsor #${idx + 1}`})`,
+          filename: sp.mouFileName || `${cleanEvent}_Sponsor_${idx + 1}_MoU.pdf`,
+          contentType: sp.mouMimeType || "application/pdf",
+          source: "MOU",
+          defaultForCategory: cat === "FINANCE",
+          dataUrl: sp.mouDataUrl,
+        });
+      }
+    });
+  }
+
+  return options;
+}
+
+export function getDefaultAttachmentIdsForDept(proposal: any, categoryKey: string): string[] {
+  return resolveDepartmentAttachmentCatalog(proposal, categoryKey)
+    .filter((a) => a.defaultForCategory)
+    .map((a) => a.id);
+}
+
+export function buildDepartmentMailHtmlWithNote(baseBodyHtml: string, customNote: string): string {
+  const html = String(baseBodyHtml || "");
+  const cleanHtml = html.replace(/<!-- KSAC_DEAN_CUSTOM_NOTE -->[\s\S]*?<!-- \/KSAC_DEAN_CUSTOM_NOTE -->/g, "");
+  const trimmed = (customNote || "").trim();
+  if (!trimmed) return cleanHtml;
+
+  const escapedNote = trimmed
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\r?\n/g, "<br/>");
+
+  const block = `<!-- KSAC_DEAN_CUSTOM_NOTE --><div style="font-size:13px;background:#f4f4f5;border-left:3px solid #18181b;padding:10px 14px;margin:14px 0;"><strong>Dean KSAC Directive / Remarks:</strong><br/>${escapedNote}</div><!-- /KSAC_DEAN_CUSTOM_NOTE -->`;
+
+  if (cleanHtml.includes('<p style="margin-top:24px;">')) {
+    return cleanHtml.replace('<p style="margin-top:24px;">', `${block}<p style="margin-top:24px;">`);
+  }
+  return `${cleanHtml}${block}`;
 }
 
 const escapeHtml = (str: unknown): string => {
@@ -897,6 +1109,8 @@ KIIT Deemed to be University, Bhubaneswar`;
       subject,
       bodyText,
       bodyHtml,
+      customNote: "",
+      includedAttachments: getDefaultAttachmentIdsForDept(proposal, dept.categoryKey),
       status: "PENDING",
       itemCount: rows.length,
     };

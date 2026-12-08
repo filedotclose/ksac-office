@@ -8,6 +8,7 @@ import DepartmentConfig from "@/models/DepartmentConfig";
 import RoughEventRequest from "@/models/RoughEventRequest";
 import EventBudget from "@/models/EventBudget";
 import SocietyFile from "@/models/SocietyFile";
+import UserMailerConfig from "@/models/UserMailerConfig";
 import {
   deobfuscatePayload,
   verifyGatewaySignature,
@@ -15,7 +16,6 @@ import {
   GATEWAY_OPCODES,
 } from "@/lib/clientSecurity";
 import {
-  DEFAULT_DEPARTMENT_DIRECTORY,
   extractDepartmentEmailsForProposal,
   isAuthorizedForEventProposal,
   isUserAuthorizedForSociety,
@@ -26,17 +26,186 @@ import {
   isKsacAdminRole,
   isFicRole,
   numberToIndianRupeeWords,
+  resolveDepartmentAttachmentCatalog,
+  getDefaultAttachmentIdsForDept,
+  buildDepartmentMailHtmlWithNote,
+  getUserDeanWing,
+  canDeanAccessSociety,
+  createBlankDepartmentDirectoryEntries,
+  syncDirectoryEmailToProposalMails,
+  isProposalLockedFromEditing,
+  canArchiveProposal,
 } from "@/lib/eventProposalPresets";
-import { KSAC_SOCIETIES } from "@/lib/ksacSocieties";
-import { sendDepartmentRequirementEmail } from "@/lib/event-department-email";
+import { generateProposalDocumentHtml } from "@/lib/proposalDocumentTemplate";
+import { KSAC_SOCIETIES, getSocietiesForWing } from "@/lib/ksacSocieties";
+import {
+  sendDepartmentRequirementEmail,
+  verifySmtpCredentials,
+  DepartmentEmailAttachment,
+  SmtpTransportCredentials,
+} from "@/lib/event-department-email";
+import { encryptSmtpSecret, decryptSmtpSecret, maskSmtpSecret } from "@/lib/mailerCrypto";
 import { parseAndValidateBody, sanitizeString, sanitizeEmail, sanitizeRollNo, isValidMongoId } from "@/lib/sanitize";
 import { getClientIp, checkGeneralRateLimit, setRateLimitHeaders } from "@/lib/rateLimit";
 
-async function ensureDepartmentDirectory() {
-  const existing = await DepartmentConfig.find({}).sort({ categoryKey: 1 }).lean();
+let syncedDeptIndexes = false;
+
+async function ensureDepartmentDirectory(ownerEmail: string) {
+  const cleanOwner = (ownerEmail || "").trim().toLowerCase();
+  if (!cleanOwner) return createBlankDepartmentDirectoryEntries("");
+  if (!syncedDeptIndexes) {
+    syncedDeptIndexes = true;
+    await DepartmentConfig.collection.dropIndex("categoryKey_1").catch(() => null);
+    await DepartmentConfig.syncIndexes().catch(() => null);
+  }
+  const existing = await DepartmentConfig.find({ ownerEmail: cleanOwner })
+    .sort({ categoryKey: 1 })
+    .lean();
   if (existing.length > 0) return existing;
-  await DepartmentConfig.insertMany(DEFAULT_DEPARTMENT_DIRECTORY);
-  return await DepartmentConfig.find({}).sort({ categoryKey: 1 }).lean();
+  const blanks = createBlankDepartmentDirectoryEntries(cleanOwner);
+  await DepartmentConfig.insertMany(blanks, { ordered: false }).catch(() => null);
+  return await DepartmentConfig.find({ ownerEmail: cleanOwner })
+    .sort({ categoryKey: 1 })
+    .lean();
+}
+
+function getWingSocietyFilter(user: any): { society?: any } {
+  const wing = getUserDeanWing(user);
+  if (wing === "ALL") return {};
+  return { society: { $in: getSocietiesForWing(wing) } };
+}
+
+function overlayLoginDirectoryOnProposals(proposals: any[], departments: any[], ownerEmail: string) {
+  const cleanOwner = (ownerEmail || "").trim().toLowerCase();
+  const dirMap = new Map<string, any>(
+    (departments || []).map((d: any) => [String(d.categoryKey || "").toUpperCase(), d])
+  );
+  for (const proposal of proposals || []) {
+    if (!Array.isArray(proposal.departmentMails)) continue;
+    for (const mail of proposal.departmentMails) {
+      if (!mail || mail.status === "SENT") continue;
+      if (mail.customRecipientOverrideOwner === cleanOwner) continue;
+      const savedDept = dirMap.get(String(mail.categoryKey || "").toUpperCase());
+      mail.recipientEmail = savedDept?.primaryEmail || "";
+      mail.ccEmails = Array.isArray(savedDept?.ccEmails) ? savedDept.ccEmails : [];
+    }
+  }
+}
+
+async function getSafeMailerConfigForClient(ownerEmail: string) {
+  const cleanOwner = (ownerEmail || "").trim().toLowerCase();
+  const doc: any = cleanOwner
+    ? await UserMailerConfig.findOne({ ownerEmail: cleanOwner }).lean()
+    : null;
+  return {
+    configured: Boolean(doc?.smtpUser && doc?.smtpPasswordEncrypted),
+    smtpUser: doc?.smtpUser || "",
+    smtpPasswordMask: doc?.smtpPasswordMask || "",
+    smtpHost: doc?.smtpHost || "",
+    smtpPort: doc?.smtpPort || 587,
+    smtpSecure: Boolean(doc?.smtpSecure),
+    senderDisplayName: doc?.senderDisplayName || "",
+    officialSenderEmail: doc?.officialSenderEmail || "",
+    replyToEmail: doc?.replyToEmail || "",
+  };
+}
+
+async function syncWingProposalMailsFromDirectory(
+  user: any,
+  categoryKey: string,
+  primaryEmail: string,
+  ccEmails: string[]
+): Promise<number> {
+  const wingFilter = getWingSocietyFilter(user);
+  const cleanOwner = (user.email || "").trim().toLowerCase();
+  const proposals = await EventProposal.find({
+    ...wingFilter,
+    "departmentMails.categoryKey": categoryKey.toUpperCase(),
+  });
+  let syncedCount = 0;
+  for (const prop of proposals) {
+    if (!Array.isArray(prop.departmentMails)) continue;
+    let touched = false;
+    for (const m of prop.departmentMails) {
+      if (!m || (m.categoryKey || "").toUpperCase() !== categoryKey.toUpperCase()) continue;
+      if (m.status === "SENT") continue;
+      syncDirectoryEmailToProposalMails([m], categoryKey, primaryEmail, ccEmails);
+      if (m.customRecipientOverrideOwner === cleanOwner) {
+        m.customRecipientOverrideOwner = "";
+      }
+      touched = true;
+    }
+    if (touched) {
+      await prop.save();
+      syncedCount++;
+    }
+  }
+  return syncedCount;
+}
+
+function parseDataUrlToBuffer(dataUrl: string): { buffer: Buffer; contentType: string } | null {
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:")) return null;
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return null;
+  const meta = dataUrl.slice(5, commaIdx);
+  const payload = dataUrl.slice(commaIdx + 1);
+  const contentType = (meta.split(";")[0] || "application/octet-stream").trim().toLowerCase();
+  const isBase64 = /;base64/i.test(meta);
+  try {
+    const buffer = isBase64
+      ? Buffer.from(payload.replace(/\s+/g, ""), "base64")
+      : Buffer.from(decodeURIComponent(payload), "utf-8");
+    return { buffer, contentType };
+  } catch {
+    return null;
+  }
+}
+
+function buildNodemailerAttachmentsForMail(proposalObj: any, mail: any): DepartmentEmailAttachment[] {
+  const catalog = resolveDepartmentAttachmentCatalog(proposalObj, mail.categoryKey || "");
+  const includedIds = Array.isArray(mail.includedAttachments)
+    ? mail.includedAttachments
+    : getDefaultAttachmentIdsForDept(proposalObj, mail.categoryKey || "");
+  const includedSet = new Set(includedIds.map((id: any) => String(id)));
+
+  const attachments: DepartmentEmailAttachment[] = [];
+
+  for (const item of catalog) {
+    if (!includedSet.has(item.id)) continue;
+    if (item.source === "PROPOSAL_HTML") {
+      const htmlContent = generateProposalDocumentHtml(proposalObj);
+      attachments.push({
+        filename: item.filename,
+        content: Buffer.from(htmlContent, "utf-8"),
+        contentType: "text/html; charset=utf-8",
+      });
+    } else if (item.dataUrl) {
+      const parsed = parseDataUrlToBuffer(item.dataUrl);
+      if (parsed) {
+        attachments.push({
+          filename: item.filename,
+          content: parsed.buffer,
+          contentType: item.contentType || parsed.contentType,
+        });
+      }
+    }
+  }
+
+  if (Array.isArray(mail.customAttachments)) {
+    for (const custom of mail.customAttachments) {
+      if (!custom?.filename || !custom?.dataUrl) continue;
+      const parsed = parseDataUrlToBuffer(custom.dataUrl);
+      if (parsed) {
+        attachments.push({
+          filename: sanitizeString(custom.filename, 160, "Attachment Filename").value || "Attachment.pdf",
+          content: parsed.buffer,
+          contentType: custom.contentType || parsed.contentType,
+        });
+      }
+    }
+  }
+
+  return attachments;
 }
 
 async function syncEventBudget(proposal: any) {
@@ -239,11 +408,15 @@ export async function POST(req: Request) {
     // 0x30: FETCH EVENT PROPOSALS & DEPARTMENT DIRECTORY
     if (op === GATEWAY_OPCODES.FETCH_EVENT_PROPOSALS) {
       const isLead = isAuthorizedForEventProposal(user);
-      const departments = await ensureDepartmentDirectory();
+      const isDeanOrAdmin = isDeanOrSuperAdmin(user) || isKsacAdminRole(user);
+      const departments = isDeanOrAdmin ? await ensureDepartmentDirectory(user.email) : [];
+      const mailerConfig = isDeanOrAdmin ? await getSafeMailerConfigForClient(user.email) : null;
       let proposals: any[] = [];
 
-      if (isDeanOrSuperAdmin(user) || isKsacAdminRole(user)) {
-        proposals = await EventProposal.find({}).sort({ createdAt: -1 }).lean();
+      if (isDeanOrAdmin) {
+        const wingFilter = getWingSocietyFilter(user);
+        proposals = await EventProposal.find(wingFilter).sort({ createdAt: -1 }).lean();
+        overlayLoginDirectoryOnProposals(proposals, departments, user.email);
       } else if (isFicRole(user)) {
         const ficSocieties = getUserAuthorizedSocieties(user);
         if (ficSocieties.length > 0) {
@@ -281,7 +454,14 @@ export async function POST(req: Request) {
           .lean();
       }
 
-      const response = NextResponse.json({ proposals, departments, isLead, readOnly: !isLead });
+      const response = NextResponse.json({
+        proposals,
+        departments,
+        mailerConfig,
+        deanWing: getUserDeanWing(user),
+        isLead,
+        readOnly: !isLead,
+      });
       setRateLimitHeaders(response.headers, rateLimitResult);
       return response;
     }
@@ -432,13 +612,19 @@ export async function POST(req: Request) {
           ? arr
               .map((it: any) => {
                 if (!it) return null;
+                const itemVal = sanitizeString(it.item || it.particulars || it.venueType || "", 120, "Item").value;
+                const venueVal = sanitizeString(it.venueType || it.item || it.particulars || "", 100, "Type").value;
+                if (!itemVal && !venueVal) return null;
                 return {
-                  date: sanitizeString(it.date || "", 60, "Date").value,
-                  campus: sanitizeString(it.campus || "", 60, "Campus").value,
+                  date: sanitizeString(it.date || raw.dateDisplay || raw.startDate || "", 60, "Date").value,
+                  startDate: sanitizeString(it.startDate || "", 60, "Start Date").value,
+                  endDate: sanitizeString(it.endDate || "", 60, "End Date").value,
+                  campus: sanitizeString(it.campus || raw.venueCampus || "", 60, "Campus").value,
+                  venue: sanitizeString(it.venue || it.campus || "", 120, "Venue").value,
                   timings: sanitizeString(it.timings || "", 80, "Timings").value,
-                  venueType: sanitizeString(it.venueType || it.item || it.particulars || "", 100, "Type").value,
-                  item: sanitizeString(it.item || it.particulars || it.venueType || "", 120, "Item").value,
-                  quantity: sanitizeString(String(it.quantity ?? "1"), 40, "Qty").value,
+                  venueType: venueVal,
+                  item: itemVal,
+                  quantity: sanitizeString(String(it.quantity ?? "1"), 40, "Qty").value || "1",
                   details: sanitizeString(it.details || it.specifications || "", 500, "Details").value,
                   departmentCategory: defaultCat,
                 };
@@ -457,9 +643,9 @@ export async function POST(req: Request) {
             .map((s: any) => {
               if (!s) return null;
               return {
-                date: sanitizeString(s.date || "", 60, "Date").value,
+                date: sanitizeString(s.date || raw.dateDisplay || raw.startDate || "", 60, "Date").value,
                 timings: sanitizeString(s.timings || "", 80, "Timings").value,
-                campus: sanitizeString(s.campus || "", 60, "Campus").value,
+                campus: sanitizeString(s.campus || raw.venueCampus || "", 60, "Campus").value,
                 securityType: sanitizeString(s.securityType || s.item || "Security Guards", 100, "Security Type").value,
                 quantity: Number(s.quantity) || 1,
                 details: sanitizeString(s.details || "", 500, "Details").value,
@@ -471,13 +657,19 @@ export async function POST(req: Request) {
       // Felicitation requirements
       const felicitationRequirements = Array.isArray(raw.felicitationRequirements)
         ? raw.felicitationRequirements
-            .map((f: any) => {
+            .map((f: any, idx: number) => {
               if (!f) return null;
+              const itemVal = sanitizeString(f.item || f.particulars || "", 120, "Item").value;
+              if (!itemVal) return null;
+              const recipientVal = sanitizeString(f.recipientDignitary || f.recipient || "", 140, "Recipient").value;
               return {
-                date: sanitizeString(f.date || "", 60, "Date").value,
-                item: sanitizeString(f.item || "", 120, "Item").value,
+                slNo: idx + 1,
+                date: sanitizeString(f.date || raw.dateDisplay || raw.startDate || "", 60, "Date").value,
+                item: itemVal,
+                particulars: itemVal,
                 quantity: Number(f.quantity) || 1,
-                recipientDignitary: sanitizeString(f.recipientDignitary || "", 140, "Recipient").value,
+                recipientDignitary: recipientVal,
+                recipient: recipientVal,
                 details: sanitizeString(f.details || "", 500, "Details").value,
               };
             })
@@ -487,16 +679,24 @@ export async function POST(req: Request) {
       // Sponsors & MoU
       const sponsors = Array.isArray(raw.sponsors)
         ? raw.sponsors
-            .map((sp: any) => {
+            .map((sp: any, idx: number) => {
               if (!sp) return null;
-              const name = sanitizeString(sp.name || "", 120, "Sponsor Name").value;
+              const name = sanitizeString(sp.name || sp.sponsorName || "", 120, "Sponsor Name").value;
               if (!name) return null;
+              const tier = sanitizeString(sp.tier || sp.category || "Associate Partner", 80, "Tier").value;
+              const contributionAmount = Number(sp.contributionAmount ?? sp.sponsorshipAmount) || 0;
+              const mouDataUrl = typeof sp.mouDataUrl === "string" && sp.mouDataUrl.startsWith("data:") ? sp.mouDataUrl : "";
               return {
+                slNo: idx + 1,
                 name,
-                tier: sanitizeString(sp.tier || "Associate Partner", 80, "Tier").value,
-                contributionAmount: Number(sp.contributionAmount) || 0,
+                sponsorName: name,
+                tier,
+                category: tier,
+                contributionAmount,
+                sponsorshipAmount: contributionAmount,
+                mouSigned: Boolean(mouDataUrl || sp.mouSigned),
                 mouFileName: sanitizeString(sp.mouFileName || "", 200, "MoU Name").value,
-                mouDataUrl: typeof sp.mouDataUrl === "string" && sp.mouDataUrl.startsWith("data:") ? sp.mouDataUrl : "",
+                mouDataUrl,
                 mouMimeType: sanitizeString(sp.mouMimeType || "application/pdf", 100, "MIME").value,
                 contactPerson: sanitizeString(sp.contactPerson || "", 120, "Contact").value,
                 contactEmail: sanitizeString(sp.contactEmail || "", 120, "Email").value,
@@ -605,14 +805,14 @@ export async function POST(req: Request) {
         updatedAt: new Date(),
       };
 
-      const departments = await ensureDepartmentDirectory();
+      const blankDepartments = createBlankDepartmentDirectoryEntries("");
       const synthesizedMails = extractDepartmentEmailsForProposal(
         {
           ...proposalData,
           studentName: user.name,
           position: userPos,
         },
-        departments as any
+        blankDepartments as any
       );
 
       // Student submission moves to PENDING_FIC; saveAsDraft stays DRAFT
@@ -624,8 +824,21 @@ export async function POST(req: Request) {
         if (!existing) {
           return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
         }
+        if (isProposalLockedFromEditing(existing)) {
+          return NextResponse.json(
+            { message: "This proposal has entered its final stage and is locked from further editing." },
+            { status: 403 }
+          );
+        }
 
-        if (!isDeanOrSuperAdmin(user)) {
+        if (isDeanOrSuperAdmin(user)) {
+          if (!canDeanAccessSociety(user, existing.society)) {
+            return NextResponse.json(
+              { message: `Access restricted: "${existing.society}" is outside your assigned Dean wing.` },
+              { status: 403 }
+            );
+          }
+        } else {
           const isOwner = existing.studentId && existing.studentId.toString() === user._id.toString();
           const isSocietyAuthorized = isUserAuthorizedForSociety(user, existing.society);
           if (!isOwner && !isSocietyAuthorized) {
@@ -738,6 +951,12 @@ export async function POST(req: Request) {
       if (!proposal) {
         return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
       }
+      if (!canDeanAccessSociety(user, proposal.society)) {
+        return NextResponse.json(
+          { message: `Access restricted: "${proposal.society}" is outside your assigned Dean wing.` },
+          { status: 403 }
+        );
+      }
 
       if (isFicRole(user) && !isUserAuthorizedForSociety(user, proposal.society)) {
         return NextResponse.json(
@@ -809,8 +1028,8 @@ export async function POST(req: Request) {
           proposal.budgetInWords = numberToIndianRupeeWords(total);
         }
 
-        const departments = await ensureDepartmentDirectory();
-        const refreshedMails = extractDepartmentEmailsForProposal(proposal.toObject(), departments as any);
+        const blankDepartments = createBlankDepartmentDirectoryEntries("");
+        const refreshedMails = extractDepartmentEmailsForProposal(proposal.toObject(), blankDepartments as any);
         proposal.departmentMails = refreshedMails.map((gen) => {
           const prev = proposal.departmentMails?.find((m: any) => m.categoryKey === gen.categoryKey);
           return prev && prev.status === "SENT" ? prev : gen;
@@ -886,6 +1105,49 @@ export async function POST(req: Request) {
       if (!proposal) {
         return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
       }
+      if (!canDeanAccessSociety(user, proposal.society)) {
+        return NextResponse.json(
+          { message: `Access restricted: "${proposal.society}" is outside your assigned Dean wing.` },
+          { status: 403 }
+        );
+      }
+
+      if (action === "ARCHIVE_PROPOSAL") {
+        if (!canArchiveProposal(proposal)) {
+          return NextResponse.json(
+            { message: "Only finalized (Completed or Rejected) proposals can be archived." },
+            { status: 400 }
+          );
+        }
+        proposal.isArchived = true;
+        proposal.archivedAt = new Date();
+        proposal.archivedBy = user._id;
+        proposal.archivedByName = user.name;
+        proposal.updatedAt = new Date();
+        await proposal.save();
+        const response = NextResponse.json({ proposal });
+        setRateLimitHeaders(response.headers, rateLimitResult);
+        return response;
+      }
+
+      if (action === "UNARCHIVE_PROPOSAL") {
+        proposal.isArchived = false;
+        proposal.archivedAt = undefined;
+        proposal.archivedBy = undefined;
+        proposal.archivedByName = "";
+        proposal.updatedAt = new Date();
+        await proposal.save();
+        const response = NextResponse.json({ proposal });
+        setRateLimitHeaders(response.headers, rateLimitResult);
+        return response;
+      }
+
+      if (isProposalLockedFromEditing(proposal)) {
+        return NextResponse.json(
+          { message: "This proposal has entered its final stage and is locked from further modifications." },
+          { status: 403 }
+        );
+      }
 
       if (action === "APPROVE") {
         const isPendingFic = proposal.status === "PENDING_FIC" || proposal.status === "DRAFT";
@@ -941,7 +1203,7 @@ export async function POST(req: Request) {
         }
         proposal.status = "COMPLETED";
       } else if (action === "REGENERATE_MAILS") {
-        const departments = await ensureDepartmentDirectory();
+        const departments = await ensureDepartmentDirectory(user.email);
         proposal.departmentMails = extractDepartmentEmailsForProposal(proposal.toObject(), departments as any);
       }
 
@@ -971,7 +1233,7 @@ export async function POST(req: Request) {
 
       let requests: any[] = [];
       if (isDeanOrSuperAdmin(user) || isKsacAdminRole(user)) {
-        requests = await RoughEventRequest.find({}).sort({ createdAt: -1 }).lean();
+        requests = await RoughEventRequest.find(getWingSocietyFilter(user)).sort({ createdAt: -1 }).lean();
       } else if (isFicRole(user)) {
         const ficSocieties = getUserAuthorizedSocieties(user);
         if (ficSocieties.length > 0) {
@@ -1074,6 +1336,13 @@ export async function POST(req: Request) {
         return NextResponse.json({ message: "Rough event request not found." }, { status: 404 });
       }
 
+      if (isDeanOrSuperAdmin(user) && !canDeanAccessSociety(user, reqDoc.society)) {
+        return NextResponse.json(
+          { message: `Access restricted: "${reqDoc.society}" is outside your assigned Dean wing.` },
+          { status: 403 }
+        );
+      }
+
       if (isFicRole(user) && !isUserAuthorizedForSociety(user, reqDoc.society)) {
         return NextResponse.json(
           { message: `Access restricted: You are not assigned as FIC for "${reqDoc.society}".` },
@@ -1107,7 +1376,7 @@ export async function POST(req: Request) {
     // 0x3A: FETCH SOCIETY FILES
     if (op === GATEWAY_OPCODES.FETCH_SOCIETY_FILES) {
       const { society, fileType } = payload || {};
-      const query: any = {};
+      const query: any = { ...getWingSocietyFilter(user) };
       if (isFicRole(user)) {
         const ficSocieties = getUserAuthorizedSocieties(user);
         if (society && typeof society === "string" && society !== "ALL") {
@@ -1119,6 +1388,9 @@ export async function POST(req: Request) {
           query.society = { $in: ficSocieties };
         }
       } else if (society && typeof society === "string" && society !== "ALL") {
+        if (isDeanOrSuperAdmin(user) && !canDeanAccessSociety(user, society)) {
+          return NextResponse.json({ message: "Society is outside your assigned Dean wing." }, { status: 403 });
+        }
         query.society = society;
       }
       if (fileType && typeof fileType === "string" && fileType !== "ALL") {
@@ -1186,7 +1458,11 @@ export async function POST(req: Request) {
       const query: any = {};
 
       if (isDeanOrSuperAdmin(user) || isKsacAdminRole(user)) {
+        Object.assign(query, getWingSocietyFilter(user));
         if (society && typeof society === "string" && society !== "ALL") {
+          if (!canDeanAccessSociety(user, society)) {
+            return NextResponse.json({ message: "Society is outside your assigned Dean wing." }, { status: 403 });
+          }
           query.society = society;
         }
       } else if (isFicRole(user)) {
@@ -1231,7 +1507,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ message: "Only Dean KSAC, KSAC Admin, or Superadmin can dispatch department emails." }, { status: 403 });
       }
 
-      const { proposalId, categoryKey, updatedMail, approveOnSend } = payload || {};
+      const { proposalId, categoryKey, updatedMail, approveOnSend, saveOnly } = payload || {};
       if (!isValidMongoId(proposalId)) {
         return NextResponse.json({ message: "Invalid Proposal ID." }, { status: 400 });
       }
@@ -1240,10 +1516,24 @@ export async function POST(req: Request) {
       if (!proposal) {
         return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
       }
+      if (!canDeanAccessSociety(user, proposal.society)) {
+        return NextResponse.json(
+          { message: `Access restricted: "${proposal.society}" is outside your assigned Dean wing.` },
+          { status: 403 }
+        );
+      }
+
+      const cleanOwner = (user.email || "").trim().toLowerCase();
+      const userDepartments = await ensureDepartmentDirectory(cleanOwner);
+      const userDeptMap = new Map<string, any>(
+        userDepartments.map((d: any) => [String(d.categoryKey || "").toUpperCase(), d])
+      );
 
       if (!Array.isArray(proposal.departmentMails) || proposal.departmentMails.length === 0) {
-        const departments = await ensureDepartmentDirectory();
-        proposal.departmentMails = extractDepartmentEmailsForProposal(proposal.toObject(), departments as any);
+        proposal.departmentMails = extractDepartmentEmailsForProposal(
+          proposal.toObject(),
+          userDepartments as any
+        );
       }
 
       if (updatedMail && updatedMail.categoryKey) {
@@ -1251,37 +1541,100 @@ export async function POST(req: Request) {
           (m: any) => m.categoryKey === updatedMail.categoryKey
         );
         if (targetIdx !== -1) {
-          if (updatedMail.recipientEmail) {
-            proposal.departmentMails[targetIdx].recipientEmail = sanitizeString(
-              updatedMail.recipientEmail,
-              200,
-              "Recipient Email"
-            ).value;
+          if (typeof updatedMail.recipientEmail === "string") {
+            const cleanTo = sanitizeString(updatedMail.recipientEmail, 200, "Recipient Email").value;
+            proposal.departmentMails[targetIdx].recipientEmail = cleanTo;
+            proposal.departmentMails[targetIdx].customRecipientOverrideOwner = cleanOwner;
           }
           if (Array.isArray(updatedMail.ccEmails)) {
             proposal.departmentMails[targetIdx].ccEmails = updatedMail.ccEmails
               .map((c: any) => sanitizeString(c, 200, "CC").value)
               .filter(Boolean);
           }
-          if (updatedMail.subject) {
+          if (typeof updatedMail.subject === "string" && updatedMail.subject.trim()) {
             proposal.departmentMails[targetIdx].subject = sanitizeString(
               updatedMail.subject,
               300,
               "Subject"
             ).value;
           }
-          if (updatedMail.bodyText) {
+          if (typeof updatedMail.bodyText === "string") {
             proposal.departmentMails[targetIdx].bodyText = String(updatedMail.bodyText).slice(0, 15000);
           }
-          if (updatedMail.bodyHtml) {
-            proposal.departmentMails[targetIdx].bodyHtml = String(updatedMail.bodyHtml).slice(0, 30000);
+          if (typeof updatedMail.customNote === "string") {
+            proposal.departmentMails[targetIdx].customNote = sanitizeString(
+              updatedMail.customNote,
+              2000,
+              "Custom Note"
+            ).value;
+          }
+          const baseHtml =
+            typeof updatedMail.bodyHtml === "string" && updatedMail.bodyHtml.trim()
+              ? String(updatedMail.bodyHtml).slice(0, 30000)
+              : proposal.departmentMails[targetIdx].bodyHtml;
+          proposal.departmentMails[targetIdx].bodyHtml = buildDepartmentMailHtmlWithNote(
+            baseHtml,
+            proposal.departmentMails[targetIdx].customNote || ""
+          );
+          if (Array.isArray(updatedMail.includedAttachments)) {
+            proposal.departmentMails[targetIdx].includedAttachments = updatedMail.includedAttachments
+              .map((id: any) => sanitizeString(String(id), 80, "Attachment ID").value)
+              .filter(Boolean);
+          }
+          if (Array.isArray(updatedMail.customAttachments)) {
+            proposal.departmentMails[targetIdx].customAttachments = updatedMail.customAttachments
+              .filter(
+                (att: any) =>
+                  att &&
+                  typeof att.filename === "string" &&
+                  typeof att.dataUrl === "string" &&
+                  att.dataUrl.startsWith("data:") &&
+                  att.dataUrl.length <= 5 * 1024 * 1024
+              )
+              .map((att: any) => ({
+                filename: sanitizeString(att.filename, 160, "Attachment").value || "Attachment.pdf",
+                contentType: sanitizeString(att.contentType || "application/octet-stream", 100, "MIME").value,
+                dataUrl: att.dataUrl,
+              }));
           }
         }
       }
 
-      const defaultOfficialSender = process.env.KSAC_OFFICIAL_SMTP_EMAIL || "ksac.office@kiit.ac.in";
-      const defaultReplyTo = user.email || process.env.DEAN_REPLYTO_EMAIL || "deanksac@kiit.ac.in";
-      const defaultDisplayName = process.env.KSAC_SMTP_DISPLAY_NAME || "Office of the Dean, KSAC";
+      if (saveOnly === true) {
+        proposal.updatedAt = new Date();
+        await proposal.save();
+        const response = NextResponse.json({
+          proposal,
+          savedOnly: true,
+        });
+        setRateLimitHeaders(response.headers, rateLimitResult);
+        return response;
+      }
+
+      const mailerDoc: any = await UserMailerConfig.findOne({ ownerEmail: cleanOwner }).lean();
+      const decryptedPass = mailerDoc?.smtpPasswordEncrypted
+        ? decryptSmtpSecret(mailerDoc.smtpPasswordEncrypted)
+        : null;
+      const smtpCredentials: SmtpTransportCredentials | undefined =
+        mailerDoc?.smtpUser && decryptedPass
+          ? {
+              user: mailerDoc.smtpUser,
+              pass: decryptedPass,
+              host: mailerDoc.smtpHost || undefined,
+              port: mailerDoc.smtpPort || 587,
+              secure: Boolean(mailerDoc.smtpSecure),
+            }
+          : undefined;
+
+      const defaultOfficialSender =
+        mailerDoc?.officialSenderEmail ||
+        mailerDoc?.smtpUser ||
+        process.env.KSAC_OFFICIAL_SMTP_EMAIL ||
+        "ksac.office@kiit.ac.in";
+      const defaultReplyTo =
+        mailerDoc?.replyToEmail || user.email || process.env.DEAN_REPLYTO_EMAIL || "deanksac@kiit.ac.in";
+      const defaultDisplayName =
+        mailerDoc?.senderDisplayName || process.env.KSAC_SMTP_DISPLAY_NAME || "Office of the Dean, KSAC";
 
       const rawSenderDisplayName =
         updatedMail?.senderDisplayName || payload?.senderDisplayName || defaultDisplayName;
@@ -1298,6 +1651,7 @@ export async function POST(req: Request) {
         sanitizeString(rawReplyTo, 120, "Dean Reply-To Email").value || defaultReplyTo;
 
       const targetKey = categoryKey ? String(categoryKey).toUpperCase() : "ALL";
+      const proposalObj = proposal.toObject();
       let sentCount = 0;
       let simulatedCount = 0;
       const errors: string[] = [];
@@ -1306,19 +1660,46 @@ export async function POST(req: Request) {
         if (targetKey !== "ALL" && mail.categoryKey.toUpperCase() !== targetKey) {
           continue;
         }
+        const savedDept = userDeptMap.get(String(mail.categoryKey || "").toUpperCase());
+        const resolvedRecipient =
+          mail.customRecipientOverrideOwner === cleanOwner && mail.recipientEmail
+            ? mail.recipientEmail
+            : savedDept?.primaryEmail || mail.recipientEmail || "";
+        const resolvedCc =
+          mail.customRecipientOverrideOwner === cleanOwner && Array.isArray(mail.ccEmails)
+            ? mail.ccEmails
+            : Array.isArray(savedDept?.ccEmails) && savedDept.ccEmails.length > 0
+            ? savedDept.ccEmails
+            : mail.ccEmails || [];
+
+        mail.recipientEmail = resolvedRecipient;
+        mail.ccEmails = resolvedCc;
+
+        if (!resolvedRecipient || !resolvedRecipient.includes("@")) {
+          mail.status = "FAILED";
+          mail.errorNote = `No saved email configured for ${mail.departmentName}. Save the department email first.`;
+          errors.push(`${mail.departmentName}: ${mail.errorNote}`);
+          continue;
+        }
+
+        const attachments = buildNodemailerAttachmentsForMail(proposalObj, mail);
         const res = await sendDepartmentRequirementEmail({
-          recipientEmail: mail.recipientEmail,
-          ccEmails: mail.ccEmails,
+          recipientEmail: resolvedRecipient,
+          ccEmails: resolvedCc,
           subject: mail.subject,
           bodyText: mail.bodyText,
           bodyHtml: mail.bodyHtml,
+          attachments,
           senderDisplayName: safeSenderDisplayName,
           officialSenderEmail: safeOfficialSender,
           replyToEmail: safeReplyTo,
+          smtpCredentials,
+          requirePerLoginCredentials: true,
         });
 
         mail.fromAddress = res.from || `"${safeSenderDisplayName}" <${safeOfficialSender}>`;
         mail.replyToAddress = res.replyTo || safeReplyTo;
+        mail.sentAttachments = res.attachmentNames || attachments.map((a) => a.filename);
 
         if (res.sent) {
           mail.status = "SENT";
@@ -1361,35 +1742,48 @@ export async function POST(req: Request) {
       return response;
     }
 
-    // 0x34: SAVE DEPARTMENT CONFIG (Dean KSAC / KSAC Admin / Superadmin)
+    // 0x34: SAVE DEPARTMENT CONFIG (Per-login isolated directory for Dean / KSAC Admin / Superadmin)
     if (op === GATEWAY_OPCODES.SAVE_DEPARTMENT_CONFIG) {
       if (!isDeanOrSuperAdmin(user) && !isKsacAdminRole(user)) {
         return NextResponse.json({ message: "Only Dean KSAC, KSAC Admin, or Superadmin can manage the Department Directory." }, { status: 403 });
       }
 
-      const { mode, department } = payload || {};
+      const cleanOwner = (user.email || "").trim().toLowerCase();
+      const { mode, department, applyToPendingProposals } = payload || {};
 
       if (mode === "RESET_DEFAULTS") {
-        await DepartmentConfig.deleteMany({});
-        await DepartmentConfig.insertMany(DEFAULT_DEPARTMENT_DIRECTORY);
-        const departments = await DepartmentConfig.find({}).sort({ categoryKey: 1 }).lean();
+        await DepartmentConfig.deleteMany({ ownerEmail: cleanOwner });
+        const blanks = createBlankDepartmentDirectoryEntries(cleanOwner);
+        await DepartmentConfig.insertMany(blanks);
+        const departments = await DepartmentConfig.find({ ownerEmail: cleanOwner })
+          .sort({ categoryKey: 1 })
+          .lean();
         return NextResponse.json({ departments });
       }
 
       if (mode === "DELETE" && department?.categoryKey) {
         const key = sanitizeString(department.categoryKey, 40, "Category Key").value.toUpperCase();
-        await DepartmentConfig.deleteOne({ categoryKey: key });
-        const departments = await DepartmentConfig.find({}).sort({ categoryKey: 1 }).lean();
+        await DepartmentConfig.deleteOne({ ownerEmail: cleanOwner, categoryKey: key });
+        const departments = await DepartmentConfig.find({ ownerEmail: cleanOwner })
+          .sort({ categoryKey: 1 })
+          .lean();
         return NextResponse.json({ departments });
       }
 
       const categoryKey = sanitizeString(department?.categoryKey, 40, "Category Key").value.toUpperCase();
       const name = sanitizeString(department?.name, 160, "Department Name").value;
-      const primaryEmail = sanitizeString(department?.primaryEmail, 200, "Primary Email").value;
+      const primaryEmail = sanitizeString(department?.primaryEmail || "", 200, "Primary Email").value.trim();
 
-      if (!categoryKey || !name || !primaryEmail || !primaryEmail.includes("@")) {
+      if (!categoryKey || !name) {
         return NextResponse.json(
-          { message: "Department Name, Category Key, and a valid Primary Email are required." },
+          { message: "Department Name and Category Key are required." },
+          { status: 400 }
+        );
+      }
+
+      if (primaryEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(primaryEmail)) {
+        return NextResponse.json(
+          { message: "Please provide a valid Department Primary Email address (or leave blank to clear)." },
           { status: 400 }
         );
       }
@@ -1404,8 +1798,9 @@ export async function POST(req: Request) {
         : [];
 
       await DepartmentConfig.findOneAndUpdate(
-        { categoryKey },
+        { ownerEmail: cleanOwner, categoryKey },
         {
+          ownerEmail: cleanOwner,
           name,
           categoryKey,
           primaryEmail,
@@ -1431,8 +1826,134 @@ export async function POST(req: Request) {
         { upsert: true, new: true }
       );
 
-      const departments = await DepartmentConfig.find({}).sort({ categoryKey: 1 }).lean();
-      const response = NextResponse.json({ departments });
+      let syncedProposalsCount = 0;
+      if (applyToPendingProposals !== false) {
+        syncedProposalsCount = await syncWingProposalMailsFromDirectory(
+          user,
+          categoryKey,
+          primaryEmail,
+          ccEmails
+        );
+      }
+
+      const departments = await DepartmentConfig.find({ ownerEmail: cleanOwner })
+        .sort({ categoryKey: 1 })
+        .lean();
+      const response = NextResponse.json({ departments, syncedProposalsCount });
+      setRateLimitHeaders(response.headers, rateLimitResult);
+      return response;
+    }
+
+    // 0x3D: SAVE PER-LOGIN MAILER & SMTP CREDENTIALS
+    if (op === GATEWAY_OPCODES.SAVE_MAILER_SETTINGS) {
+      if (!isDeanOrSuperAdmin(user) && !isKsacAdminRole(user)) {
+        return NextResponse.json(
+          { message: "Only Dean KSAC, KSAC Admin, or Superadmin can configure automated mailer credentials." },
+          { status: 403 }
+        );
+      }
+
+      const cleanOwner = (user.email || "").trim().toLowerCase();
+      const {
+        mode,
+        smtpUser,
+        smtpPassword,
+        smtpHost,
+        smtpPort,
+        smtpSecure,
+        senderDisplayName,
+        officialSenderEmail,
+        replyToEmail,
+        verifyConnection,
+      } = payload || {};
+
+      if (mode === "CLEAR") {
+        await UserMailerConfig.deleteOne({ ownerEmail: cleanOwner });
+        const mailerConfig = await getSafeMailerConfigForClient(cleanOwner);
+        const response = NextResponse.json({ mailerConfig, cleared: true });
+        setRateLimitHeaders(response.headers, rateLimitResult);
+        return response;
+      }
+
+      const existing: any = await UserMailerConfig.findOne({ ownerEmail: cleanOwner }).lean();
+      const cleanSmtpUser = sanitizeString(smtpUser ?? existing?.smtpUser ?? "", 160, "SMTP Email")
+        .value.trim()
+        .toLowerCase();
+      const rawPassword = typeof smtpPassword === "string" ? smtpPassword.replace(/\s+/g, "").trim() : "";
+      const existingPass = existing?.smtpPasswordEncrypted
+        ? decryptSmtpSecret(existing.smtpPasswordEncrypted)
+        : null;
+      const effectivePass = rawPassword || existingPass || "";
+
+      if (!cleanSmtpUser || !cleanSmtpUser.includes("@")) {
+        return NextResponse.json(
+          { message: "Please provide a valid sender email address for SMTP authentication." },
+          { status: 400 }
+        );
+      }
+      if (!effectivePass) {
+        return NextResponse.json(
+          { message: "Please enter your 16-character Google App Password (or SMTP password)." },
+          { status: 400 }
+        );
+      }
+
+      const cleanHost = sanitizeString(smtpHost || "", 160, "SMTP Host").value.trim();
+      const cleanPort = Number(smtpPort) || 587;
+      const cleanSecure = Boolean(smtpSecure);
+
+      if (verifyConnection !== false) {
+        const check = await verifySmtpCredentials({
+          user: cleanSmtpUser,
+          pass: effectivePass,
+          host: cleanHost || undefined,
+          port: cleanPort,
+          secure: cleanSecure,
+        });
+        if (!check.ok) {
+          return NextResponse.json(
+            {
+              message: `SMTP connection verification failed: ${check.error || "Check your Gmail and 16-character App Password."}`,
+            },
+            { status: 400 }
+          );
+        }
+      }
+
+      const encrypted = rawPassword
+        ? encryptSmtpSecret(rawPassword)
+        : existing?.smtpPasswordEncrypted || encryptSmtpSecret(effectivePass);
+      const mask = maskSmtpSecret(effectivePass);
+
+      await UserMailerConfig.findOneAndUpdate(
+        { ownerEmail: cleanOwner },
+        {
+          ownerEmail: cleanOwner,
+          ownerId: user._id,
+          smtpUser: cleanSmtpUser,
+          smtpPasswordEncrypted: encrypted,
+          smtpPasswordMask: mask,
+          smtpHost: cleanHost,
+          smtpPort: cleanPort,
+          smtpSecure: cleanSecure,
+          senderDisplayName: sanitizeString(
+            senderDisplayName || "",
+            120,
+            "Sender Display Name"
+          ).value,
+          officialSenderEmail: sanitizeString(
+            officialSenderEmail || cleanSmtpUser,
+            160,
+            "Official Sender Email"
+          ).value,
+          replyToEmail: sanitizeString(replyToEmail || cleanOwner, 160, "Reply-To Email").value,
+          updatedAt: new Date(),
+        },
+        { upsert: true, new: true }
+      );
+
+      const mailerConfig = await getSafeMailerConfigForClient(cleanOwner);
+      const response = NextResponse.json({ mailerConfig, verified: verifyConnection !== false });
       setRateLimitHeaders(response.headers, rateLimitResult);
       return response;
     }
@@ -1466,6 +1987,12 @@ export async function POST(req: Request) {
       const proposal = await EventProposal.findById(proposalId);
       if (!proposal) {
         return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
+      }
+      if (!canDeanAccessSociety(user, proposal.society)) {
+        return NextResponse.json(
+          { message: `Access restricted: "${proposal.society}" is outside your assigned Dean wing.` },
+          { status: 403 }
+        );
       }
 
       if (!isDeanOrSuperAdmin(user)) {
@@ -1586,6 +2113,14 @@ export async function POST(req: Request) {
         return NextResponse.json({ message: "A user with this @kiit.ac.in email already exists." }, { status: 409 });
       }
 
+      const allowedWings = ["TECHNICAL", "NON_TECHNICAL", "ALL"];
+      const deanWing =
+        role === "dean" && allowedWings.includes(String(raw.deanWing || "").toUpperCase())
+          ? (String(raw.deanWing).toUpperCase() as "TECHNICAL" | "NON_TECHNICAL" | "ALL")
+          : role === "dean"
+          ? "ALL"
+          : undefined;
+
       const passwordHash = await bcrypt.hash(password, 10);
       const created = await User.create({
         name,
@@ -1593,6 +2128,7 @@ export async function POST(req: Request) {
         ...(rollNo ? { rollNo } : {}),
         passwordHash,
         role,
+        ...(deanWing ? { deanWing } : {}),
         department: sanitizeString(raw.department || "", 120, "Department").value || undefined,
         isSocietyLead,
         society,
@@ -1669,6 +2205,9 @@ export async function POST(req: Request) {
       }
       target.role = nextRole as any;
       target.assignedSocieties = assignedSocieties;
+      if (nextRole === "dean" && ["TECHNICAL", "NON_TECHNICAL", "ALL"].includes(String(raw.deanWing || "").toUpperCase())) {
+        target.deanWing = String(raw.deanWing).toUpperCase() as any;
+      }
 
       if (nextRole === "student") {
         const isLead = typeof raw.isSocietyLead === "boolean" ? raw.isSocietyLead : target.isSocietyLead;

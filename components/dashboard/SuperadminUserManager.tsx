@@ -10,14 +10,17 @@ export default function SuperadminUserManager() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
+  const PAGE_SIZE = 50;
   const [roleFilter, setRoleFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   // Create User Form
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("password123");
   const [role, setRole] = useState<"fic" | "student" | "ksac_admin" | "dean" | "superadmin">("fic");
+  const [deanWing, setDeanWing] = useState<"TECHNICAL" | "NON_TECHNICAL" | "ALL">("ALL");
   const [department, setDepartment] = useState("");
   const [assignedSociety, setAssignedSociety] = useState("");
   const [isSocietyLead, setIsSocietyLead] = useState(false);
@@ -34,8 +37,7 @@ export default function SuperadminUserManager() {
     setTimeout(() => setToast(null), 5000);
   };
 
-  const loadDirectory = useCallback(async () => {
-    setLoading(true);
+  const fetchDirectoryData = useCallback(async () => {
     try {
       const res = await dispatchGateway<{ users: any[]; societies: string[] }>(
         GATEWAY_OPCODES.FETCH_ADMIN_DASHBOARD
@@ -57,9 +59,20 @@ export default function SuperadminUserManager() {
     }
   }, [assignedSociety, leadSociety]);
 
+  const loadDirectory = useCallback(async () => {
+    setLoading(true);
+    await fetchDirectoryData();
+  }, [fetchDirectoryData]);
+
   useEffect(() => {
-    loadDirectory();
-  }, [loadDirectory]);
+    let active = true;
+    (async () => {
+      if (active) await fetchDirectoryData();
+    })();
+    return () => {
+      active = false;
+    };
+  }, [fetchDirectoryData]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,6 +87,8 @@ export default function SuperadminUserManager() {
       };
       if (role === "fic") {
         payload.assignedSociety = assignedSociety;
+      } else if (role === "dean") {
+        payload.deanWing = deanWing;
       } else if (role === "student" && isSocietyLead) {
         payload.isSocietyLead = true;
         payload.society = leadSociety;
@@ -89,6 +104,8 @@ export default function SuperadminUserManager() {
       showToast("success", `Account created for ${email.toLowerCase()}.`);
       setName("");
       setEmail("");
+      setDepartment("");
+      setIsSocietyLead(false);
       await loadDirectory();
     } catch {
       showToast("error", "Failed to create user.");
@@ -189,7 +206,7 @@ export default function SuperadminUserManager() {
             User &amp; FIC Society Assignment Console
           </h2>
           <p className="text-xs sm:text-sm text-zinc-500 mt-1 max-w-2xl">
-            Provision institutional `@kiit.ac.in` accounts and map Faculty In-Charge (FIC) mentors. Each FIC is strictly bound to one society, while each society may have multiple FICs.
+            Provision institutional <code className="font-mono text-zinc-700">@kiit.ac.in</code> accounts and map Faculty In-Charge (FIC) mentors. Each FIC is strictly bound to one society, while each society may have multiple FICs.
           </p>
         </div>
 
@@ -299,6 +316,25 @@ export default function SuperadminUserManager() {
           </div>
         )}
 
+        {role === "dean" && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-600 uppercase tracking-wider mb-1">
+                Dean Society Wing *
+              </label>
+              <select
+                value={deanWing}
+                onChange={(e) => setDeanWing(e.target.value as any)}
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 text-zinc-900 focus:bg-white focus:outline-none focus:border-zinc-900"
+              >
+                <option value="TECHNICAL">Technical Societies Wing</option>
+                <option value="NON_TECHNICAL">Non-Technical Societies Wing</option>
+                <option value="ALL">All KSAC Societies</option>
+              </select>
+            </div>
+          </div>
+        )}
+
         {role === "student" && (
           <div className="flex flex-wrap items-center gap-4 pt-2 text-xs">
             <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-zinc-800">
@@ -348,107 +384,214 @@ export default function SuperadminUserManager() {
       </form>
 
       {/* Directory Filter & Table */}
-      <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            {[
-              { id: "ALL", label: `All (${users.length})` },
-              { id: "fic", label: `FICs (${users.filter((u) => u.role === "fic").length})` },
-              { id: "LEAD", label: `Presidents & VPs (${users.filter((u) => u.role === "student" && u.isSocietyLead).length})` },
-              { id: "ATTENDEE", label: `Normal Students (${users.filter((u) => u.role === "student" && !u.isSocietyLead).length})` },
-              { id: "ksac_admin", label: "KSAC Admin" },
-              { id: "dean", label: "Dean" },
-              { id: "superadmin", label: "Superadmin" },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setRoleFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  roleFilter === tab.id
-                    ? "bg-zinc-900 text-white"
-                    : "bg-zinc-100 text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+      {(() => {
+        const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+        const safePage = Math.min(currentPage, totalPages);
+        const startIdx = (safePage - 1) * PAGE_SIZE;
+        const paginatedUsers = filteredUsers.slice(startIdx, startIdx + PAGE_SIZE);
 
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search name, email, or society..."
-            className="rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-900 focus:bg-white focus:outline-none focus:border-zinc-900 min-w-[230px]"
-          />
-        </div>
-
-        {loading ? (
-          <div className="py-12 text-center text-xs text-zinc-500">Loading directory...</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-zinc-200 bg-zinc-50 text-zinc-600 font-medium">
-                  <th className="p-3">Name</th>
-                  <th className="p-3">College Email</th>
-                  <th className="p-3">Role</th>
-                  <th className="p-3">Assigned Society (FIC / Lead)</th>
-                  <th className="p-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
-                {filteredUsers.slice(0, 100).map((u) => (
-                  <tr key={u._id} className="hover:bg-zinc-50/60">
-                    <td className="p-3 font-medium text-zinc-900">{u.name}</td>
-                    <td className="p-3 font-mono text-zinc-600">{u.email}</td>
-                    <td className="p-3">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 text-zinc-700 border border-zinc-200/80">
-                        {getUserDesignation(u)}
-                      </span>
-                    </td>
-                    <td className="p-3 text-zinc-700">
-                      {u.role === "fic"
-                        ? u.assignedSocieties?.[0] || "Unassigned"
-                        : u.isSocietyLead
-                        ? `${u.society} (${u.position})`
-                        : "—"}
-                    </td>
-                    <td className="p-3 text-right space-x-2">
-                      {u.role === "fic" && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingFic(u);
-                            setEditFicSociety(u.assignedSocieties?.[0] || societies[0] || "");
-                          }}
-                          className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-800 font-medium cursor-pointer"
-                        >
-                          Reassign Society
-                        </button>
-                      )}
-                      {u.role !== "superadmin" && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteUser(u)}
-                          className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-medium cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+        return (
+          <div className="bg-white rounded-2xl border border-zinc-200/80 p-5 sm:p-6 shadow-xs space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="inline-flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-xl border border-zinc-200/70 text-xs">
+                {[
+                  { id: "ALL", label: `All (${users.length})` },
+                  { id: "fic", label: `FICs (${users.filter((u) => u.role === "fic").length})` },
+                  { id: "LEAD", label: `Presidents & VPs (${users.filter((u) => u.role === "student" && u.isSocietyLead).length})` },
+                  { id: "ATTENDEE", label: `Normal Students (${users.filter((u) => u.role === "student" && !u.isSocietyLead).length})` },
+                  { id: "ksac_admin", label: "KSAC Admin" },
+                  { id: "dean", label: "Dean" },
+                  { id: "superadmin", label: "Superadmin" },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setRoleFilter(tab.id);
+                      setCurrentPage(1);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      roleFilter === tab.id
+                        ? "bg-white text-zinc-900 shadow-xs"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Search name, email, or society..."
+                className="w-full lg:w-64 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-900 focus:bg-white focus:outline-none focus:border-zinc-900"
+              />
+            </div>
+
+            {loading ? (
+              <div className="py-12 text-center text-xs text-zinc-500">Loading directory...</div>
+            ) : filteredUsers.length === 0 ? (
+              <div className="py-12 text-center text-xs text-zinc-500">
+                No matching accounts found for the current filter.
+              </div>
+            ) : (
+              <>
+                {/* Mobile & Tablet Responsive Cards (< lg) */}
+                <div className="lg:hidden space-y-2.5">
+                  {paginatedUsers.map((u) => (
+                    <div
+                      key={u._id}
+                      className="rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-zinc-900 truncate">{u.name}</div>
+                          <div className="text-[11px] font-mono text-zinc-500 truncate">{u.email}</div>
+                        </div>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 text-zinc-700 border border-zinc-200/80 shrink-0">
+                          {getUserDesignation(u)}
+                        </span>
+                      </div>
+
+                      <div className="text-xs text-zinc-600">
+                        <span className="text-zinc-400">Society: </span>
+                        {u.role === "fic"
+                          ? u.assignedSocieties?.[0] || "Unassigned"
+                          : u.isSocietyLead
+                          ? `${u.society} (${u.position})`
+                          : "—"}
+                      </div>
+
+                      {(u.role === "fic" || u.role !== "superadmin") && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-200/60">
+                          {u.role === "fic" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingFic(u);
+                                setEditFicSociety(u.assignedSocieties?.[0] || societies[0] || "");
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-800 text-xs font-medium cursor-pointer"
+                            >
+                              Reassign Society
+                            </button>
+                          )}
+                          {u.role !== "superadmin" && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(u)}
+                              className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-medium cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Directory Table (>= lg) */}
+                <div className="hidden lg:block overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-zinc-200 bg-zinc-50 text-zinc-600 font-medium">
+                        <th className="p-3">Name</th>
+                        <th className="p-3">College Email</th>
+                        <th className="p-3">Role</th>
+                        <th className="p-3">Assigned Society (FIC / Lead)</th>
+                        <th className="p-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {paginatedUsers.map((u) => (
+                        <tr key={u._id} className="hover:bg-zinc-50/60">
+                          <td className="p-3 font-medium text-zinc-900">{u.name}</td>
+                          <td className="p-3 font-mono text-zinc-600">{u.email}</td>
+                          <td className="p-3">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium whitespace-nowrap bg-zinc-100 text-zinc-700 border border-zinc-200/80">
+                              {getUserDesignation(u)}
+                            </span>
+                          </td>
+                          <td className="p-3 text-zinc-700">
+                            {u.role === "fic"
+                              ? u.assignedSocieties?.[0] || "Unassigned"
+                              : u.isSocietyLead
+                              ? `${u.society} (${u.position})`
+                              : "—"}
+                          </td>
+                          <td className="p-3 text-right space-x-2 whitespace-nowrap">
+                            {u.role === "fic" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingFic(u);
+                                  setEditFicSociety(u.assignedSocieties?.[0] || societies[0] || "");
+                                }}
+                                className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-800 font-medium cursor-pointer"
+                              >
+                                Reassign Society
+                              </button>
+                            )}
+                            {u.role !== "superadmin" && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteUser(u)}
+                                className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-medium cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-zinc-100 text-xs text-zinc-500">
+                  <span className="font-mono tabular-nums">
+                    Showing {startIdx + 1}–{Math.min(startIdx + PAGE_SIZE, filteredUsers.length)} of {filteredUsers.length} users
+                  </span>
+                  {totalPages > 1 && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-medium hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Previous
+                      </button>
+                      <span className="font-mono tabular-nums text-zinc-700 font-medium">
+                        Page {safePage} of {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-700 font-medium hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
-        )}
-      </div>
+        );
+      })()}
 
       {/* Reassign FIC Modal */}
       {editingFic && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleUpdateFicSociety}
             className="bg-white rounded-2xl border border-zinc-200/80 max-w-md w-full p-6 space-y-4 shadow-lg"

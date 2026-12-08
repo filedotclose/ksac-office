@@ -1,16 +1,28 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { IUser } from "@/types/user";
 import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
-import { formatIndianCurrency, numberToIndianRupeeWords } from "@/lib/eventProposalPresets";
+import {
+  formatIndianCurrency,
+  numberToIndianRupeeWords,
+  resolveDepartmentAttachmentCatalog,
+  getDefaultAttachmentIdsForDept,
+  buildDepartmentMailHtmlWithNote,
+  isProposalLockedFromEditing,
+  canArchiveProposal,
+} from "@/lib/eventProposalPresets";
 import EventProposalDocument from "./EventProposalDocument";
+import SignedSoftcopyViewer from "./SignedSoftcopyViewer";
 
 interface DeanEventControllerProps {
+  user?: IUser;
   readOnlyPlanMode?: boolean;
   onEditProposal?: (proposal: any) => void;
 }
 
 export default function DeanEventController({
+  user,
   readOnlyPlanMode = false,
   onEditProposal,
 }: DeanEventControllerProps) {
@@ -23,6 +35,7 @@ export default function DeanEventController({
   const [roughRemarks, setRoughRemarks] = useState<string>("");
   const [fileTypeFilter, setFileTypeFilter] = useState<string>("ALL");
   const [fileSocietyFilter, setFileSocietyFilter] = useState<string>("ALL");
+  const [previewVaultFile, setPreviewVaultFile] = useState<any | null>(null);
   const [proposals, setProposals] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,14 +49,52 @@ export default function DeanEventController({
   const [selectedMailIdx, setSelectedMailIdx] = useState<number>(0);
   const [deanNoteInput, setDeanNoteInput] = useState<string>("");
   const [sendingMail, setSendingMail] = useState(false);
+  const [savingMailDraft, setSavingMailDraft] = useState(false);
   const [processingAction, setProcessingAction] = useState(false);
   const [showSenderConfig, setShowSenderConfig] = useState(false);
+  const [deanWing, setDeanWing] = useState<"TECHNICAL" | "NON_TECHNICAL" | "ALL">("ALL");
+  const [mailerConfig, setMailerConfig] = useState<{
+    configured: boolean;
+    smtpUser: string;
+    smtpPasswordMask: string;
+    smtpHost: string;
+    smtpPort: number;
+    smtpSecure: boolean;
+    senderDisplayName: string;
+    officialSenderEmail: string;
+    replyToEmail: string;
+  }>({
+    configured: false,
+    smtpUser: "",
+    smtpPasswordMask: "",
+    smtpHost: "",
+    smtpPort: 587,
+    smtpSecure: false,
+    senderDisplayName: "",
+    officialSenderEmail: "",
+    replyToEmail: "",
+  });
+  const [smtpForm, setSmtpForm] = useState({
+    smtpUser: "",
+    smtpPassword: "",
+    smtpHost: "",
+    smtpPort: "587",
+    smtpSecure: false,
+    showAdvanced: false,
+  });
+  const [savingMailer, setSavingMailer] = useState(false);
+  const [savingDefaultEmail, setSavingDefaultEmail] = useState(false);
 
   // Editable mail fields for the currently selected department tab
   const [editRecipient, setEditRecipient] = useState("");
   const [editCc, setEditCc] = useState("");
   const [editSubject, setEditSubject] = useState("");
   const [editBodyText, setEditBodyText] = useState("");
+  const [editCustomNote, setEditCustomNote] = useState("");
+  const [editIncludedAttachments, setEditIncludedAttachments] = useState<string[]>([]);
+  const [editCustomAttachments, setEditCustomAttachments] = useState<
+    Array<{ filename: string; contentType: string; dataUrl: string }>
+  >([]);
 
   // Institutional Dean KSAC Sender & Reply-To configuration
   const [senderDisplayName, setSenderDisplayName] = useState("Office of the Dean, KSAC");
@@ -67,8 +118,31 @@ export default function DeanEventController({
   });
   const [savingDept, setSavingDept] = useState(false);
 
-  const fetchAll = async () => {
-    setLoading(true);
+  const syncProposalEditorFields = (prop: any, mailIdx = 0) => {
+    if (!prop) return;
+    setDeanNoteInput(prop.deanNote || "");
+    setEditSignatories(Array.isArray(prop.signatories) ? prop.signatories : []);
+    const mails = prop.departmentMails || [];
+    const mail = mails[mailIdx] || mails[0];
+    if (mail) {
+      setEditRecipient(mail.recipientEmail || "");
+      setEditCc(Array.isArray(mail.ccEmails) ? mail.ccEmails.join(", ") : "");
+      setEditSubject(mail.subject || "");
+      setEditBodyText(mail.bodyText || "");
+      setEditCustomNote(mail.customNote || "");
+      setEditIncludedAttachments(
+        Array.isArray(mail.includedAttachments)
+          ? mail.includedAttachments
+          : getDefaultAttachmentIdsForDept(prop, mail.categoryKey)
+      );
+      setEditCustomAttachments(Array.isArray(mail.customAttachments) ? mail.customAttachments : []);
+      if (mail.replyToAddress) {
+        setReplyToEmail(mail.replyToAddress);
+      }
+    }
+  };
+
+  const loadAllData = async () => {
     try {
       const res = await dispatchGateway(GATEWAY_OPCODES.FETCH_EVENT_PROPOSALS);
       if (res.ok && res.data) {
@@ -76,11 +150,33 @@ export default function DeanEventController({
           setProposals(res.data.proposals);
           if (activeProposal) {
             const updated = res.data.proposals.find((p: any) => p._id === activeProposal._id);
-            if (updated) setActiveProposal(updated);
+            if (updated) {
+              setActiveProposal(updated);
+              syncProposalEditorFields(updated, selectedMailIdx);
+            }
           }
         }
         if (Array.isArray(res.data.departments)) {
           setDepartments(res.data.departments);
+        }
+        if (res.data.deanWing) {
+          setDeanWing(res.data.deanWing);
+        }
+        if (res.data.mailerConfig) {
+          const mc = res.data.mailerConfig;
+          setMailerConfig(mc);
+          setSmtpForm((prev) => ({
+            ...prev,
+            smtpUser: mc.smtpUser || "",
+            smtpPassword: "",
+            smtpHost: mc.smtpHost || "",
+            smtpPort: String(mc.smtpPort || 587),
+            smtpSecure: Boolean(mc.smtpSecure),
+          }));
+          if (mc.senderDisplayName) setSenderDisplayName(mc.senderDisplayName);
+          if (mc.officialSenderEmail) setSenderOfficialEmail(mc.officialSenderEmail);
+          else if (mc.smtpUser) setSenderOfficialEmail(mc.smtpUser);
+          if (mc.replyToEmail) setReplyToEmail(mc.replyToEmail);
         }
       }
 
@@ -110,27 +206,21 @@ export default function DeanEventController({
     }
   };
 
-  useEffect(() => {
-    fetchAll();
-  }, []);
+  const fetchAll = async () => {
+    setLoading(true);
+    await loadAllData();
+  };
 
-  // Sync editable mail fields when switching proposal or department mail tab
   useEffect(() => {
-    if (!activeProposal) return;
-    setDeanNoteInput(activeProposal.deanNote || "");
-    setEditSignatories(Array.isArray(activeProposal.signatories) ? activeProposal.signatories : []);
-    const mails = activeProposal.departmentMails || [];
-    const mail = mails[selectedMailIdx] || mails[0];
-    if (mail) {
-      setEditRecipient(mail.recipientEmail || "");
-      setEditCc(Array.isArray(mail.ccEmails) ? mail.ccEmails.join(", ") : "");
-      setEditSubject(mail.subject || "");
-      setEditBodyText(mail.bodyText || "");
-      if (mail.replyToAddress) {
-        setReplyToEmail(mail.replyToAddress);
-      }
-    }
-  }, [activeProposal, selectedMailIdx]);
+    let active = true;
+    (async () => {
+      if (active) await loadAllData();
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleRoughRequestAction = async (requestId: string, action: "APPROVE" | "DISAPPROVE" | "WAITING") => {
     try {
@@ -155,6 +245,180 @@ export default function DeanEventController({
     setActiveProposal(p);
     setDetailMode(mode);
     setSelectedMailIdx(0);
+    syncProposalEditorFields(p, 0);
+  };
+
+  const buildUpdatedMailPayload = (currentMail: any) =>
+    currentMail
+      ? {
+          categoryKey: currentMail.categoryKey,
+          recipientEmail: editRecipient,
+          ccEmails: editCc
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          subject: editSubject,
+          bodyText: editBodyText,
+          customNote: editCustomNote,
+          bodyHtml: buildDepartmentMailHtmlWithNote(currentMail.bodyHtml, editCustomNote),
+          includedAttachments: editIncludedAttachments,
+          customAttachments: editCustomAttachments,
+          senderDisplayName,
+          officialSenderEmail: senderOfficialEmail,
+          replyToEmail,
+        }
+      : undefined;
+
+  const handleSaveMailDraft = async () => {
+    if (!activeProposal) return;
+    const currentMail = (activeProposal.departmentMails || [])[selectedMailIdx];
+    if (!currentMail) return;
+    setSavingMailDraft(true);
+    setToast(null);
+    try {
+      const res = await dispatchGateway(GATEWAY_OPCODES.SEND_DEPARTMENT_EMAILS, {
+        proposalId: activeProposal._id,
+        categoryKey: currentMail.categoryKey,
+        saveOnly: true,
+        updatedMail: buildUpdatedMailPayload(currentMail),
+      });
+      if (!res.ok) {
+        setToast({ type: "error", text: res.message || "Failed to save email edits." });
+        return;
+      }
+      setToast({
+        type: "success",
+        text: `Saved edits & attachment preferences for ${currentMail.departmentName}.`,
+      });
+      if (res.data?.proposal) {
+        setActiveProposal(res.data.proposal);
+        syncProposalEditorFields(res.data.proposal, selectedMailIdx);
+      }
+      await fetchAll();
+    } catch (err: any) {
+      setToast({ type: "error", text: err?.message || "Failed to save email draft." });
+    } finally {
+      setSavingMailDraft(false);
+    }
+  };
+
+  const handleAttachExtraFile = async (file: File) => {
+    if (file.size > 3 * 1024 * 1024) {
+      setToast({ type: "error", text: "Extra attachment must be under 3 MB." });
+      return;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("Failed to read file."));
+      reader.readAsDataURL(file);
+    });
+    setEditCustomAttachments((prev) => [
+      ...prev,
+      {
+        filename: file.name,
+        contentType: file.type || "application/octet-stream",
+        dataUrl,
+      },
+    ]);
+  };
+
+  const handleSaveDefaultEmailForDept = async (currentMail: any) => {
+    if (!currentMail) return;
+    const trimmed = editRecipient.trim();
+    if (!trimmed || !trimmed.includes("@")) {
+      setToast({
+        type: "error",
+        text: `Enter a valid email address for ${currentMail.departmentName} before saving as default.`,
+      });
+      return;
+    }
+    setSavingDefaultEmail(true);
+    setToast(null);
+    try {
+      const existingDept = departments.find(
+        (d) => String(d.categoryKey || "").toUpperCase() === String(currentMail.categoryKey || "").toUpperCase()
+      );
+      const res = await dispatchGateway(GATEWAY_OPCODES.SAVE_DEPARTMENT_CONFIG, {
+        mode: "UPSERT",
+        applyToPendingProposals: true,
+        department: {
+          categoryKey: currentMail.categoryKey,
+          name: existingDept?.name || currentMail.departmentName,
+          primaryEmail: trimmed,
+          ccEmails: editCc
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          contactPerson: existingDept?.contactPerson || "",
+          defaultSubjectTemplate: existingDept?.defaultSubjectTemplate || "",
+          defaultHeaderNote: existingDept?.defaultHeaderNote || "",
+        },
+      });
+      if (!res.ok) {
+        setToast({ type: "error", text: res.message || "Failed to save default email." });
+        return;
+      }
+      if (Array.isArray(res.data?.departments)) {
+        setDepartments(res.data.departments);
+      }
+      const synced = res.data?.syncedProposalsCount || 0;
+      setToast({
+        type: "success",
+        text: `Saved ${trimmed} for all future ${currentMail.departmentName} mails${synced > 0 ? ` (auto-applied to ${synced} proposal(s))` : ""}.`,
+      });
+      await fetchAll();
+    } catch (err: any) {
+      setToast({ type: "error", text: err?.message || "Failed to save default email." });
+    } finally {
+      setSavingDefaultEmail(false);
+    }
+  };
+
+  const handleSaveMailerSettings = async (clearMode = false) => {
+    setSavingMailer(true);
+    setToast(null);
+    try {
+      const res = await dispatchGateway(GATEWAY_OPCODES.SAVE_MAILER_SETTINGS, {
+        mode: clearMode ? "CLEAR" : "SAVE",
+        smtpUser: smtpForm.smtpUser,
+        smtpPassword: smtpForm.smtpPassword,
+        smtpHost: smtpForm.smtpHost,
+        smtpPort: Number(smtpForm.smtpPort) || 587,
+        smtpSecure: smtpForm.smtpSecure,
+        senderDisplayName,
+        officialSenderEmail: senderOfficialEmail,
+        replyToEmail,
+        verifyConnection: !clearMode,
+      });
+      if (!res.ok) {
+        setToast({ type: "error", text: res.message || "Failed to save mailer settings." });
+        return;
+      }
+      if (res.data?.mailerConfig) {
+        const mc = res.data.mailerConfig;
+        setMailerConfig(mc);
+        setSmtpForm({
+          smtpUser: mc.smtpUser || "",
+          smtpPassword: "",
+          smtpHost: mc.smtpHost || "",
+          smtpPort: String(mc.smtpPort || 587),
+          smtpSecure: Boolean(mc.smtpSecure),
+          showAdvanced: false,
+        });
+      }
+      setToast({
+        type: "success",
+        text: clearMode
+          ? "Erased saved SMTP & sender settings for this login."
+          : "Verified Gmail SMTP authentication and saved automated mailer settings for your login!",
+      });
+      await fetchAll();
+    } catch (err: any) {
+      setToast({ type: "error", text: err?.message || "Failed to save mailer configuration." });
+    } finally {
+      setSavingMailer(false);
+    }
   };
 
   const handleSendDepartmentMail = async (sendAll: boolean) => {
@@ -168,26 +432,11 @@ export default function DeanEventController({
       const res = await dispatchGateway(GATEWAY_OPCODES.SEND_DEPARTMENT_EMAILS, {
         proposalId: activeProposal._id,
         categoryKey: sendAll ? "ALL" : currentMail?.categoryKey,
-        approveOnSend: true,
+        approveOnSend: !readOnlyPlanMode,
         senderDisplayName,
         officialSenderEmail: senderOfficialEmail,
         replyToEmail,
-        updatedMail: currentMail
-          ? {
-              categoryKey: currentMail.categoryKey,
-              recipientEmail: editRecipient,
-              ccEmails: editCc
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean),
-              subject: editSubject,
-              bodyText: editBodyText,
-              bodyHtml: currentMail.bodyHtml,
-              senderDisplayName,
-              officialSenderEmail: senderOfficialEmail,
-              replyToEmail,
-            }
-          : undefined,
+        updatedMail: buildUpdatedMailPayload(currentMail),
       });
 
       if (!res.ok) {
@@ -196,14 +445,30 @@ export default function DeanEventController({
       }
 
       const sentCount = res.data?.sentCount || 0;
-      setToast({
-        type: "success",
-        text: sendAll
-          ? `Dispatched ${sentCount} department email(s) and confirmed Official Print Format for ${activeProposal.society}!`
-          : `Sent requirement email to ${currentMail?.departmentName || "Department"} (${editRecipient})!`,
-      });
+      const simulatedCount = res.data?.simulatedCount || 0;
+      const dispatchErrors: string[] = Array.isArray(res.data?.errors) ? res.data.errors : [];
+
+      if (dispatchErrors.length > 0 && sentCount === 0) {
+        setToast({ type: "error", text: `Mail delivery failed: ${dispatchErrors[0]}` });
+      } else if (dispatchErrors.length > 0) {
+        setToast({
+          type: "error",
+          text: `Dispatched ${sentCount} mail(s), but ${dispatchErrors.length} failed: ${dispatchErrors[0]}`,
+        });
+      } else {
+        const modeSuffix = simulatedCount > 0 ? " (simulated locally — SMTP credentials unset)" : "";
+        setToast({
+          type: "success",
+          text:
+            (sendAll
+              ? `Dispatched ${sentCount} department email(s) and confirmed Official Print Format for ${activeProposal.society}!`
+              : `Sent requirement email to ${currentMail?.departmentName || "Department"} (${editRecipient})!`) +
+            modeSuffix,
+        });
+      }
       if (res.data?.proposal) {
         setActiveProposal(res.data.proposal);
+        syncProposalEditorFields(res.data.proposal, selectedMailIdx);
       }
       await fetchAll();
     } catch (err: any) {
@@ -214,15 +479,24 @@ export default function DeanEventController({
   };
 
   const handleProposalAction = async (
-    action: "APPROVE" | "REQUEST_REVISION" | "REJECT" | "VERIFY_SOFTCOPY" | "REGENERATE_MAILS",
-    customSignatories?: any[]
+    action:
+      | "APPROVE"
+      | "REQUEST_REVISION"
+      | "REJECT"
+      | "VERIFY_SOFTCOPY"
+      | "REGENERATE_MAILS"
+      | "ARCHIVE_PROPOSAL"
+      | "UNARCHIVE_PROPOSAL",
+    customSignatories?: any[],
+    proposalIdOverride?: string
   ) => {
-    if (!activeProposal) return;
+    const targetId = proposalIdOverride || activeProposal?._id;
+    if (!targetId) return;
     setProcessingAction(true);
     setToast(null);
     try {
       const res = await dispatchGateway(GATEWAY_OPCODES.ACTION_EVENT_PROPOSAL, {
-        proposalId: activeProposal._id,
+        proposalId: targetId,
         action,
         deanNote: deanNoteInput,
         signatories: customSignatories || editSignatories,
@@ -239,6 +513,8 @@ export default function DeanEventController({
         REJECT: "Proposal rejected.",
         VERIFY_SOFTCOPY: "Signed softcopy verified and archived! Event marked COMPLETED.",
         REGENERATE_MAILS: "Department email templates refreshed from current Department Directory.",
+        ARCHIVE_PROPOSAL: "Proposal archived out of the active queue.",
+        UNARCHIVE_PROPOSAL: "Proposal restored to the active list.",
       };
 
       setToast({
@@ -246,8 +522,13 @@ export default function DeanEventController({
         text: actionLabels[action] || "Updated successfully.",
       });
 
-      if (res.data?.proposal) {
-        setActiveProposal(res.data.proposal);
+      if (res.data?.proposal && activeProposal && activeProposal._id === targetId) {
+        if (action === "ARCHIVE_PROPOSAL") {
+          setActiveProposal(null);
+        } else {
+          setActiveProposal(res.data.proposal);
+          syncProposalEditorFields(res.data.proposal, selectedMailIdx);
+        }
       }
       await fetchAll();
     } catch (err: any) {
@@ -264,6 +545,7 @@ export default function DeanEventController({
     try {
       const res = await dispatchGateway(GATEWAY_OPCODES.SAVE_DEPARTMENT_CONFIG, {
         mode: "UPSERT",
+        applyToPendingProposals: true,
         department: {
           ...deptForm,
           ccEmails: deptForm.ccEmails
@@ -279,10 +561,12 @@ export default function DeanEventController({
       if (Array.isArray(res.data?.departments)) {
         setDepartments(res.data.departments);
       }
+      const synced = res.data?.syncedProposalsCount || 0;
       setToast({
         type: "success",
-        text: `Saved "${deptForm.name}" (${deptForm.categoryKey}) in Department Directory!`,
+        text: `Saved "${deptForm.name}" (${deptForm.categoryKey}) to your login directory${synced > 0 ? ` and applied to ${synced} proposal(s)` : ""}!`,
       });
+      await fetchAll();
     } catch (err: any) {
       setToast({ type: "error", text: err?.message || "Failed to save department." });
     } finally {
@@ -352,16 +636,22 @@ export default function DeanEventController({
     }
   };
 
+  const activeProposals = proposals.filter((p) => !p.isArchived);
+  const archivedProposals = proposals.filter((p) => Boolean(p.isArchived));
+
   // Filtered Proposals list
   const filteredProposals = proposals.filter((p) => {
     const matchesStatus =
-      statusFilter === "ALL"
-        ? true
-        : statusFilter === "PENDING_REVIEW"
-        ? ["PENDING_DEAN", "PENDING_FIC", "SUBMITTED"].includes(p.status)
-        : statusFilter === "REVISION"
-        ? ["REVISION_REQUESTED", "REVISION_REQUESTED_FIC", "REVISION_REQUESTED_DEAN"].includes(p.status)
-        : p.status === statusFilter;
+      statusFilter === "ARCHIVED"
+        ? Boolean(p.isArchived)
+        : !p.isArchived &&
+          (statusFilter === "ALL"
+            ? true
+            : statusFilter === "PENDING_REVIEW"
+            ? ["PENDING_DEAN", "PENDING_FIC", "SUBMITTED"].includes(p.status)
+            : statusFilter === "REVISION"
+            ? ["REVISION_REQUESTED", "REVISION_REQUESTED_FIC", "REVISION_REQUESTED_DEAN"].includes(p.status)
+            : p.status === statusFilter);
     const q = searchQuery.trim().toLowerCase();
     if (!q) return matchesStatus;
     const matchesSearch =
@@ -372,14 +662,15 @@ export default function DeanEventController({
     return matchesStatus && matchesSearch;
   });
 
-  // KPI Counts
-  const pendingDeanCount = proposals.filter((p) => p.status === "PENDING_DEAN" || p.status === "SUBMITTED").length;
-  const pendingFicCount = proposals.filter((p) => p.status === "PENDING_FIC").length;
+  // KPI Counts (active non-archived queue)
+  const pendingDeanCount = activeProposals.filter((p) => p.status === "PENDING_DEAN" || p.status === "SUBMITTED").length;
+  const pendingFicCount = activeProposals.filter((p) => p.status === "PENDING_FIC").length;
   const pendingCount = pendingDeanCount + pendingFicCount;
-  const approvedCount = proposals.filter((p) => p.status === "APPROVED").length;
-  const softcopyCount = proposals.filter((p) => p.status === "SIGNED_SOFTCOPY_SUBMITTED").length;
-  const completedCount = proposals.filter((p) => p.status === "COMPLETED").length;
-  const revisionCount = proposals.filter((p) =>
+  const approvedCount = activeProposals.filter((p) => p.status === "APPROVED").length;
+  const softcopyCount = activeProposals.filter((p) => p.status === "SIGNED_SOFTCOPY_SUBMITTED").length;
+  const completedCount = activeProposals.filter((p) => p.status === "COMPLETED").length;
+  const archivedCount = archivedProposals.length;
+  const revisionCount = activeProposals.filter((p) =>
     ["REVISION_REQUESTED", "REVISION_REQUESTED_FIC", "REVISION_REQUESTED_DEAN"].includes(p.status)
   ).length;
 
@@ -391,13 +682,35 @@ export default function DeanEventController({
           <div>
             <div className="inline-flex items-center gap-2 rounded-md border border-zinc-200/80 bg-zinc-100 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-zinc-700">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-              {readOnlyPlanMode ? "KSAC Admin Operations Center" : "Dean KSAC Authority Center"}
-            </div>
-            <h2 className="mt-2.5 text-2xl sm:text-3xl font-semibold text-zinc-900 tracking-tight">
               {readOnlyPlanMode
-                ? "KSAC Administration & Department Dispatch"
-                : "Event Approvals & Department Dispatch"}
-            </h2>
+                ? "KSAC Admin Operations Center"
+                : deanWing === "TECHNICAL"
+                ? "Dean KSAC Authority Center • Technical Wing"
+                : deanWing === "NON_TECHNICAL"
+                ? "Dean KSAC Authority Center • Non-Technical Wing"
+                : "Dean KSAC Authority Center"}
+            </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+              <h2 className="text-2xl sm:text-3xl font-semibold text-zinc-900 tracking-tight">
+                {readOnlyPlanMode
+                  ? "KSAC Administration & Department Dispatch"
+                  : deanWing === "TECHNICAL"
+                  ? "Technical Wing — Event Approvals & Mailer"
+                  : deanWing === "NON_TECHNICAL"
+                  ? "Non-Technical Wing — Event Approvals & Mailer"
+                  : "Event Approvals & Department Dispatch"}
+              </h2>
+              {deanWing !== "ALL" && (
+                <span className="rounded-md bg-zinc-900 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-white">
+                  {deanWing === "TECHNICAL" ? "Technical Societies" : "Non-Technical Societies"}
+                </span>
+              )}
+              {user?.name && (
+                <span className="rounded-md border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700">
+                  Signed in as <strong className="font-semibold text-zinc-900">{user.name}</strong>
+                </span>
+              )}
+            </div>
             <p className="mt-1 text-xs sm:text-sm text-zinc-500 max-w-2xl leading-relaxed">
               {readOnlyPlanMode
                 ? "Monitor all society event proposals, dispatch official department requirement emails, manage the department directory, and inspect financial ledgers. Plan modifications and final approvals are reserved for Dean KSAC."
@@ -421,7 +734,7 @@ export default function DeanEventController({
             }`}
           >
             <span>Event Proposals</span>
-            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({proposals.length})</span>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({activeProposals.length})</span>
           </button>
           <button
             type="button"
@@ -520,7 +833,7 @@ export default function DeanEventController({
               onClick={() => setStatusFilter("ALL")}
               className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "ALL"
-                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  ? "border-zinc-900 bg-zinc-50/50 shadow-xs"
                   : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
@@ -529,8 +842,8 @@ export default function DeanEventController({
                   Total Proposals
                 </span>
               </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{proposals.length}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Across all societies</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{activeProposals.length}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Active across societies</div>
             </button>
 
             <button
@@ -538,7 +851,7 @@ export default function DeanEventController({
               onClick={() => setStatusFilter("PENDING_REVIEW")}
               className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "PENDING_REVIEW"
-                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  ? "border-zinc-900 bg-zinc-50/50 shadow-xs"
                   : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
@@ -561,7 +874,7 @@ export default function DeanEventController({
               onClick={() => setStatusFilter("APPROVED")}
               className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "APPROVED"
-                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  ? "border-zinc-900 bg-zinc-50/50 shadow-xs"
                   : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
@@ -580,7 +893,7 @@ export default function DeanEventController({
               onClick={() => setStatusFilter("SIGNED_SOFTCOPY_SUBMITTED")}
               className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "SIGNED_SOFTCOPY_SUBMITTED"
-                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  ? "border-zinc-900 bg-zinc-50/50 shadow-xs"
                   : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
@@ -590,7 +903,7 @@ export default function DeanEventController({
                 </span>
               </div>
               <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{softcopyCount + completedCount}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5 font-mono tabular-nums">{completedCount} archived</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5 font-mono tabular-nums">{archivedCount} archived</div>
             </button>
           </div>
 
@@ -598,13 +911,14 @@ export default function DeanEventController({
           <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-3.5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
               {[
-                { id: "ALL", label: `All (${proposals.length})` },
+                { id: "ALL", label: `All (${activeProposals.length})` },
                 { id: "PENDING_DEAN", label: `Pending Dean (${pendingDeanCount})` },
                 { id: "PENDING_FIC", label: `At FIC (${pendingFicCount})` },
                 { id: "APPROVED", label: `Approved (${approvedCount})` },
                 { id: "SIGNED_SOFTCOPY_SUBMITTED", label: `Softcopy (${softcopyCount})` },
                 { id: "COMPLETED", label: `Completed (${completedCount})` },
                 { id: "REVISION", label: `Revision (${revisionCount})` },
+                { id: "ARCHIVED", label: `Archived (${archivedCount})` },
               ].map((st) => (
                 <button
                   key={st.id}
@@ -778,22 +1092,45 @@ export default function DeanEventController({
                         </button>
                       </div>
 
-                      {p.signedSoftcopy?.dataUrl && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenProposal(p, "softcopy")}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            p.signedSoftcopy.verifiedByDean
-                              ? "border-emerald-200/80 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/70"
-                              : "border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100"
-                          }`}
-                        >
-                          <span>Signed Softcopy</span>
-                          <span className="text-[11px]">
-                            {p.signedSoftcopy.verifiedByDean ? "(Verified)" : "(Pending)"}
-                          </span>
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {p.signedSoftcopy?.dataUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenProposal(p, "softcopy")}
+                            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+                              p.signedSoftcopy.verifiedByDean
+                                ? "border-emerald-200/80 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/70"
+                                : "border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100"
+                            }`}
+                          >
+                            <span>Signed Softcopy</span>
+                            <span className="text-[11px]">
+                              {p.signedSoftcopy.verifiedByDean ? "(Verified)" : "(Pending)"}
+                            </span>
+                          </button>
+                        )}
+                        {!readOnlyPlanMode && canArchiveProposal(p) && (
+                          <button
+                            type="button"
+                            disabled={processingAction}
+                            onClick={() => handleProposalAction("ARCHIVE_PROPOSAL", undefined, p._id)}
+                            className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer"
+                            title="Move finalized proposal to Archive to keep the active queue clean"
+                          >
+                            Archive
+                          </button>
+                        )}
+                        {!readOnlyPlanMode && p.isArchived && (
+                          <button
+                            type="button"
+                            disabled={processingAction}
+                            onClick={() => handleProposalAction("UNARCHIVE_PROPOSAL", undefined, p._id)}
+                            className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            Restore to Active
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -807,24 +1144,24 @@ export default function DeanEventController({
       {subTab === "proposals" && activeProposal && (
         <div className="space-y-5">
           {/* Top Bar Navigation */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setActiveProposal(null)}
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 &larr; Queue
               </button>
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-900">
+                  <h3 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-900 break-words">
                     {activeProposal.eventName}
                   </h3>
-                  <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
+                  <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white shrink-0">
                     {activeProposal.society}
                   </span>
-                  <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${getStatusBadge(activeProposal.status)}`}>
+                  <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium shrink-0 ${getStatusBadge(activeProposal.status)}`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot(activeProposal.status)}`} />
                     {getStatusLabel(activeProposal.status)}
                   </span>
@@ -930,6 +1267,46 @@ export default function DeanEventController({
                   <div className="text-xs text-zinc-600">
                     <strong className="text-zinc-900 font-medium">KSAC Admin Inspection Mode:</strong> You can inspect plan updates, view the A4 notesheet, and dispatch department emails. Final plan approval and plan modifications are reserved for Dean KSAC.
                   </div>
+                ) : isProposalLockedFromEditing(activeProposal) ? (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+                          Final Stage &bull; Read-Only
+                        </h4>
+                        <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
+                          Editing Locked
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-500 mt-1">
+                        {activeProposal.isArchived
+                          ? `Archived${activeProposal.archivedByName ? ` by ${activeProposal.archivedByName}` : ""}. Plan edits and status changes are permanently locked.`
+                          : "This proposal has reached its final completed stage and cannot be edited again. Archive it to keep your active queue uncluttered."}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {canArchiveProposal(activeProposal) && (
+                        <button
+                          type="button"
+                          disabled={processingAction}
+                          onClick={() => handleProposalAction("ARCHIVE_PROPOSAL")}
+                          className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          Archive Proposal
+                        </button>
+                      )}
+                      {activeProposal.isArchived && (
+                        <button
+                          type="button"
+                          disabled={processingAction}
+                          onClick={() => handleProposalAction("UNARCHIVE_PROPOSAL")}
+                          className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          Restore to Active Queue
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 ) : (
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex-1">
@@ -1011,16 +1388,16 @@ export default function DeanEventController({
                 <div className="space-y-5 lg:col-span-8">
                   {/* Event Overview Card */}
                   <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-3">
-                    <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-                      <div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+                      <div className="min-w-0">
                         <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
                           Section 1 &bull; Executive Overview
                         </span>
-                        <h4 className="text-base font-semibold tracking-tight text-zinc-900 mt-0.5">
+                        <h4 className="text-base font-semibold tracking-tight text-zinc-900 mt-0.5 break-words">
                           {activeProposal.eventName}
                         </h4>
                       </div>
-                      <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2.5 py-1 text-xs font-mono tabular-nums font-medium text-zinc-700">
+                      <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2.5 py-1 text-xs font-mono tabular-nums font-medium text-zinc-700 whitespace-nowrap shrink-0">
                         OC Size: {activeProposal.ocHeadcount || 30}
                       </span>
                     </div>
@@ -1222,9 +1599,9 @@ export default function DeanEventController({
                     {Array.isArray(activeProposal.budgetItems) && activeProposal.budgetItems.length > 0 && (
                       <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                         {activeProposal.budgetItems.map((b: any, i: number) => (
-                          <div key={i} className="flex items-center justify-between text-xs py-1.5 border-b border-zinc-100 last:border-0">
-                            <span className="text-zinc-600 truncate max-w-[150px]">{b.particulars}</span>
-                            <span className="font-mono tabular-nums font-medium text-zinc-900">
+                          <div key={i} className="flex items-center justify-between gap-3 text-xs py-1.5 border-b border-zinc-100 last:border-0">
+                            <span className="text-zinc-600 truncate min-w-0">{b.particulars}</span>
+                            <span className="font-mono tabular-nums font-medium text-zinc-900 shrink-0">
                               Rs. {formatIndianCurrency(b.totalCost || 0)}
                             </span>
                           </div>
@@ -1247,7 +1624,7 @@ export default function DeanEventController({
                         onClick={() => setDetailMode("signatories")}
                         className="text-xs font-medium text-zinc-900 hover:underline cursor-pointer"
                       >
-                        Edit &rarr;
+                        {readOnlyPlanMode ? "View" : "Edit"} &rarr;
                       </button>
                     </div>
 
@@ -1314,7 +1691,10 @@ export default function DeanEventController({
                   <button
                     key={m.categoryKey}
                     type="button"
-                    onClick={() => setSelectedMailIdx(idx)}
+                    onClick={() => {
+                      setSelectedMailIdx(idx);
+                      syncProposalEditorFields(activeProposal, idx);
+                    }}
                     className={`w-full rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
                       selectedMailIdx === idx
                         ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
@@ -1358,35 +1738,72 @@ export default function DeanEventController({
                           Review recipient details, customized requirements, and send official notification.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={sendingMail}
-                        onClick={() => handleSendDepartmentMail(false)}
-                        className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
-                      >
-                        {sendingMail
-                          ? "Sending..."
-                          : `Send Mail to ${activeProposal.departmentMails[selectedMailIdx].categoryKey} Dept`}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={savingMailDraft || sendingMail}
+                          onClick={handleSaveMailDraft}
+                          className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {savingMailDraft ? "Saving..." : "Save Draft Changes"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sendingMail || savingMailDraft}
+                          onClick={() => handleSendDepartmentMail(false)}
+                          className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {sendingMail
+                            ? "Sending..."
+                            : `Send Mail to ${activeProposal.departmentMails[selectedMailIdx].categoryKey} Dept`}
+                        </button>
+                      </div>
                     </div>
 
                     {/* Collapsible Institutional Authority & Sender Identity Card */}
-                    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                          <span className="text-xs font-medium text-zinc-900">
-                            Dispatched via Office of the Dean, KSAC Authority
+                    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
+                          <span className="text-xs font-medium text-zinc-900 truncate">
+                            From: &ldquo;{senderDisplayName}&rdquo; &lt;{senderOfficialEmail}&gt; &bull; Reply-To: {replyToEmail}
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setShowSenderConfig(!showSenderConfig)}
-                          className="text-xs font-medium text-zinc-600 hover:text-zinc-900 underline cursor-pointer"
+                          className="text-xs font-medium text-zinc-600 hover:text-zinc-900 underline cursor-pointer shrink-0"
                         >
                           {showSenderConfig ? "Hide Config" : "Configure Authority & Reply-To"}
                         </button>
                       </div>
+                      {activeProposal.departmentMails[selectedMailIdx].status === "SENT" && (
+                        <div className="text-[11px] text-zinc-500 font-mono">
+                          Last sent to {activeProposal.departmentMails[selectedMailIdx].recipientEmail}
+                          {Array.isArray(activeProposal.departmentMails[selectedMailIdx].sentAttachments) &&
+                            activeProposal.departmentMails[selectedMailIdx].sentAttachments.length > 0 && (
+                              <> &bull; Sent attachments: {activeProposal.departmentMails[selectedMailIdx].sentAttachments.join(", ")}</>
+                            )}
+                        </div>
+                      )}
+
+                      {!mailerConfig.configured && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                          <span>
+                            Automated SMTP credentials are not saved for this login yet. Configure your Gmail &amp; App Password once to dispatch live mails.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveProposal(null);
+                              setSubTab("directory");
+                            }}
+                            className="font-medium underline hover:text-zinc-900 cursor-pointer shrink-0"
+                          >
+                            Setup Mailer &rarr;
+                          </button>
+                        </div>
+                      )}
 
                       {showSenderConfig && (
                         <div className="mt-3 grid gap-3 sm:grid-cols-3 pt-3 border-t border-zinc-200/80">
@@ -1406,27 +1823,25 @@ export default function DeanEventController({
                             <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                               Official Sender Email
                             </label>
-                            <select
+                            <input
+                              type="email"
                               value={senderOfficialEmail}
                               onChange={(e) => setSenderOfficialEmail(e.target.value)}
-                              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
-                            >
-                              <option value="ksac.office@kiit.ac.in">ksac.office@kiit.ac.in (Central KSAC)</option>
-                              <option value="deanksac@kiit.ac.in">deanksac@kiit.ac.in (Dean KSAC Authority)</option>
-                            </select>
+                              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                              placeholder="e.g. your.email@gmail.com or ksac.office@kiit.ac.in"
+                            />
                           </div>
                           <div>
                             <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                               Dean Reply-To Address
                             </label>
-                            <select
+                            <input
+                              type="email"
                               value={replyToEmail}
                               onChange={(e) => setReplyToEmail(e.target.value)}
-                              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
-                            >
-                              <option value="deanksac@kiit.ac.in">deanksac@kiit.ac.in (Dean KSAC Inbox)</option>
-                              <option value="ksac.office@kiit.ac.in">ksac.office@kiit.ac.in (KSAC Office Inbox)</option>
-                            </select>
+                              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                              placeholder="e.g. deannontech@kiit.ac.in"
+                            />
                           </div>
                         </div>
                       )}
@@ -1434,20 +1849,41 @@ export default function DeanEventController({
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
-                        <div className="mb-1 flex items-center justify-between">
+                        <div className="mb-1 flex items-center justify-between gap-2">
                           <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                             To (Department Email)
                           </label>
-                          <span className="text-[10px] font-medium text-zinc-400">
-                            Prefilled
+                          <span
+                            className={`text-[10px] font-medium ${
+                              editRecipient &&
+                              departments.some(
+                                (d) =>
+                                  d.categoryKey === activeProposal.departmentMails[selectedMailIdx].categoryKey &&
+                                  d.primaryEmail === editRecipient
+                              )
+                                ? "text-emerald-700"
+                                : "text-zinc-400"
+                            }`}
+                          >
+                            {editRecipient &&
+                            departments.some(
+                              (d) =>
+                                d.categoryKey === activeProposal.departmentMails[selectedMailIdx].categoryKey &&
+                                d.primaryEmail === editRecipient
+                            )
+                              ? "Saved in Your Directory"
+                              : editRecipient
+                              ? "Unsaved / Custom"
+                              : "Required — Save once"}
                           </span>
                         </div>
                         <div className="space-y-1.5">
                           <select
                             aria-label="Department Recipient Selector"
                             value={
-                              departments.some((d) => d.primaryEmail === editRecipient) ||
-                              editRecipient === activeProposal.departmentMails[selectedMailIdx].recipientEmail
+                              departments.some(
+                                (d) => d.primaryEmail && d.primaryEmail === editRecipient
+                              )
                                 ? editRecipient
                                 : "CUSTOM"
                             }
@@ -1462,38 +1898,44 @@ export default function DeanEventController({
                             }}
                             className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                           >
-                            <option value={activeProposal.departmentMails[selectedMailIdx].recipientEmail}>
-                              Suggested: {activeProposal.departmentMails[selectedMailIdx].departmentName} ({activeProposal.departmentMails[selectedMailIdx].recipientEmail})
-                            </option>
-                            {departments.length > 0 && (
-                              <optgroup label="University Department Directory">
-                                {departments.map((d: any) => (
-                                  <option key={d.categoryKey} value={d.primaryEmail}>
-                                    {d.name} ({d.primaryEmail})
-                                  </option>
-                                ))}
+                            <option value="CUSTOM">Type / Use Custom Recipient Below</option>
+                            {departments.filter((d: any) => d.primaryEmail).length > 0 && (
+                              <optgroup label="Your Saved Department Emails">
+                                {departments
+                                  .filter((d: any) => d.primaryEmail)
+                                  .map((d: any) => (
+                                    <option key={d.categoryKey} value={d.primaryEmail}>
+                                      {d.name} ({d.primaryEmail})
+                                    </option>
+                                  ))}
                               </optgroup>
                             )}
-                            <optgroup label="Other University Service Desks">
-                              <option value="venue@kiit.ac.in">Central Venue &amp; Auditorium (venue@kiit.ac.in)</option>
-                              <option value="audiovisual@kiit.ac.in">Sound &amp; Technical AV (audiovisual@kiit.ac.in)</option>
-                              <option value="hospitality@kiit.ac.in">Hospitality &amp; Catering (hospitality@kiit.ac.in)</option>
-                              <option value="publicity@kiit.ac.in">Public Relations &amp; Standees (publicity@kiit.ac.in)</option>
-                              <option value="accounts@kiit.ac.in">Finance &amp; Accounts (accounts@kiit.ac.in)</option>
-                              <option value="ksac.office@kiit.ac.in">KSAC Central Office (ksac.office@kiit.ac.in)</option>
-                              <option value="transport@kiit.ac.in">Transport &amp; Vehicles (transport@kiit.ac.in)</option>
-                              <option value="security@kiit.ac.in">Campus Security (security@kiit.ac.in)</option>
-                            </optgroup>
-                            <option value="CUSTOM">Custom Address (type below)</option>
                           </select>
 
-                          <input
-                            type="email"
-                            value={editRecipient}
-                            onChange={(e) => setEditRecipient(e.target.value)}
-                            placeholder="Recipient email address..."
-                            className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
-                          />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="email"
+                              value={editRecipient}
+                              onChange={(e) => setEditRecipient(e.target.value)}
+                              placeholder={`Enter ${activeProposal.departmentMails[selectedMailIdx].categoryKey.toLowerCase()} recipient email (saved per login)...`}
+                              className="flex-1 min-w-[200px] rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={savingDefaultEmail || !editRecipient.trim()}
+                              onClick={() =>
+                                handleSaveDefaultEmailForDept(
+                                  activeProposal.departmentMails[selectedMailIdx]
+                                )
+                              }
+                              className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                              title="Save this email address for all future mails to this department under your login"
+                            >
+                              {savingDefaultEmail
+                                ? "Saving..."
+                                : `Save Default for ${activeProposal.departmentMails[selectedMailIdx].categoryKey}`}
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -1503,11 +1945,11 @@ export default function DeanEventController({
                           type="text"
                           value={editCc}
                           onChange={(e) => setEditCc(e.target.value)}
-                          className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
-                          placeholder="ksac.office@kiit.ac.in, hod@kiit.ac.in"
+                          className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                          placeholder="Optional CC emails, comma-separated"
                         />
                         <p className="mt-1 text-[11px] text-zinc-400">
-                          Replies route directly to Dean KSAC ({replyToEmail}).
+                          Replies route directly to {replyToEmail || "your Dean inbox"}.
                         </p>
                       </div>
                     </div>
@@ -1524,12 +1966,111 @@ export default function DeanEventController({
 
                     <div>
                       <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                        Formatted Requirement Table Preview (Delivered to Department)
+                        Dean Directive / Custom Note (Included in HTML &amp; Delivery)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editCustomNote}
+                        onChange={(e) => setEditCustomNote(e.target.value)}
+                        placeholder="Optional specific instructions for this department (updates the HTML email below live)..."
+                        className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white p-3 text-xs text-zinc-800 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Attachments for this Department */}
+                    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                            Attachments for {activeProposal.departmentMails[selectedMailIdx].categoryKey} Department
+                          </div>
+                          <p className="text-[11px] text-zinc-500">
+                            Matched files from the proposal are pre-selected automatically; toggle or add files before sending.
+                          </p>
+                        </div>
+                        <label className="cursor-pointer rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 transition-colors">
+                          + Attach Extra File
+                          <input
+                            type="file"
+                            accept=".pdf,image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) handleAttachExtraFile(file);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {resolveDepartmentAttachmentCatalog(
+                          activeProposal,
+                          activeProposal.departmentMails[selectedMailIdx].categoryKey
+                        ).map((att) => {
+                          const checked = editIncludedAttachments.includes(att.id);
+                          return (
+                            <label
+                              key={att.id}
+                              className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer transition-colors ${
+                                checked
+                                  ? "border-zinc-900 bg-white text-zinc-900 font-medium"
+                                  : "border-zinc-200 bg-zinc-100/70 text-zinc-500"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setEditIncludedAttachments((prev) =>
+                                      prev.includes(att.id) ? prev : [...prev, att.id]
+                                    );
+                                  } else {
+                                    setEditIncludedAttachments((prev) => prev.filter((id) => id !== att.id));
+                                  }
+                                }}
+                                className="rounded border-zinc-300"
+                              />
+                              <span className="truncate max-w-[230px]" title={att.filename}>
+                                {att.label} ({att.filename})
+                              </span>
+                            </label>
+                          );
+                        })}
+
+                        {editCustomAttachments.map((custom, cIdx) => (
+                          <span
+                            key={`${custom.filename}-${cIdx}`}
+                            className="inline-flex items-center gap-2 rounded-lg border border-zinc-900 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900"
+                          >
+                            <span>Extra: {custom.filename}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditCustomAttachments((prev) => prev.filter((_, i) => i !== cIdx))
+                              }
+                              className="text-red-600 hover:text-red-700 cursor-pointer"
+                              title="Remove extra attachment"
+                            >
+                              &times;
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                        Formatted Requirement Table Preview (Delivered HTML to Department)
                       </label>
                       <div
                         className="max-h-80 overflow-y-auto rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-4 text-zinc-900"
                         dangerouslySetInnerHTML={{
-                          __html: activeProposal.departmentMails[selectedMailIdx].bodyHtml,
+                          __html: buildDepartmentMailHtmlWithNote(
+                            activeProposal.departmentMails[selectedMailIdx].bodyHtml,
+                            editCustomNote
+                          ),
                         }}
                       />
                     </div>
@@ -1567,7 +2108,7 @@ export default function DeanEventController({
                     Add or remove signatory placeholders for Page 1 (Notesheet) and the Proposal Footer.
                   </p>
                 </div>
-                {!readOnlyPlanMode && (
+                {!readOnlyPlanMode && !isProposalLockedFromEditing(activeProposal) && (
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -1598,86 +2139,92 @@ export default function DeanEventController({
                 )}
               </div>
 
-              {editSignatories.map((sig, idx) => (
-                <div key={idx} className="grid gap-3 sm:grid-cols-4">
-                  <input
-                    type="text"
-                    value={sig.name || ""}
-                    onChange={(e) => {
-                      const next = [...editSignatories];
-                      next[idx] = { ...next[idx], name: e.target.value };
-                      setEditSignatories(next);
-                    }}
-                    placeholder="Optional Name"
-                    className="rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={sig.designation || sig.roleTitle || ""}
-                    onChange={(e) => {
-                      const next = [...editSignatories];
-                      next[idx] = {
-                        ...next[idx],
-                        designation: e.target.value,
-                        roleTitle: e.target.value,
-                      };
-                      setEditSignatories(next);
-                    }}
-                    placeholder="Designation"
-                    className="rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none sm:col-span-2"
-                  />
-                  <div className="flex items-center gap-2">
-                    <select
-                      aria-label="Signatory Placement"
-                      value={sig.location || "FOOTER"}
+              {editSignatories.length === 0 ? (
+                <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 py-10 text-center text-xs text-zinc-500">
+                  No custom signatory blocks configured for this proposal.
+                  {readOnlyPlanMode && (
+                    <span className="block text-[11px] text-zinc-400 mt-1">
+                      Signatory edits are reserved for Dean KSAC.
+                    </span>
+                  )}
+                </div>
+              ) : (
+                editSignatories.map((sig, idx) => (
+                  <div key={idx} className="grid gap-3 sm:grid-cols-4">
+                    <input
+                      type="text"
+                      disabled={readOnlyPlanMode || isProposalLockedFromEditing(activeProposal)}
+                      value={sig.name || ""}
                       onChange={(e) => {
                         const next = [...editSignatories];
-                        next[idx] = { ...next[idx], location: e.target.value };
+                        next[idx] = { ...next[idx], name: e.target.value };
                         setEditSignatories(next);
                       }}
-                      className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none"
-                    >
-                      <option value="FOOTER">Proposal Footer</option>
-                      <option value="NOTESHEET">Page 1 Notesheet</option>
-                      <option value="BOTH">Both Pages</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditSignatories(editSignatories.filter((_, i) => i !== idx))
-                      }
-                      className="px-2 py-1 text-xs font-medium text-red-600 hover:text-red-700 transition-colors cursor-pointer"
-                      title="Remove signatory"
-                    >
-                      Remove
-                    </button>
+                      placeholder="Optional Name"
+                      className="min-w-0 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none disabled:opacity-60"
+                    />
+                    <input
+                      type="text"
+                      disabled={readOnlyPlanMode || isProposalLockedFromEditing(activeProposal)}
+                      value={sig.designation || sig.roleTitle || ""}
+                      onChange={(e) => {
+                        const next = [...editSignatories];
+                        next[idx] = {
+                          ...next[idx],
+                          designation: e.target.value,
+                          roleTitle: e.target.value,
+                        };
+                        setEditSignatories(next);
+                      }}
+                      placeholder="Designation"
+                      className="min-w-0 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none sm:col-span-2 disabled:opacity-60"
+                    />
+                    <div className="flex items-center gap-2 min-w-0">
+                      <select
+                        aria-label="Signatory Placement"
+                        disabled={readOnlyPlanMode || isProposalLockedFromEditing(activeProposal)}
+                        value={sig.location || "FOOTER"}
+                        onChange={(e) => {
+                          const next = [...editSignatories];
+                          next[idx] = { ...next[idx], location: e.target.value };
+                          setEditSignatories(next);
+                        }}
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none disabled:opacity-60"
+                      >
+                        <option value="FOOTER">Proposal Footer</option>
+                        <option value="NOTESHEET">Page 1 Notesheet</option>
+                        <option value="BOTH">Both Pages</option>
+                      </select>
+                      {!readOnlyPlanMode && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditSignatories(editSignatories.filter((_, i) => i !== idx))
+                          }
+                          className="px-2 py-1 text-xs font-medium text-red-600 hover:text-red-700 transition-colors cursor-pointer shrink-0"
+                          title="Remove signatory"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           )}
 
           {/* ==================== DETAIL MODE 5: SIGNED SOFTCOPY ARCHIVE ==================== */}
           {detailMode === "softcopy" && activeProposal.signedSoftcopy?.dataUrl && (
-            <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 space-y-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-semibold tracking-tight text-zinc-900">
-                    Uploaded Signed Hardcopy Scan: {activeProposal.signedSoftcopy.fileName}
-                  </h4>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    Uploaded by {activeProposal.signedSoftcopy.uploadedByName || activeProposal.studentName}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <a
-                    href={activeProposal.signedSoftcopy.dataUrl}
-                    download={activeProposal.signedSoftcopy.fileName || "Signed_Approval.pdf"}
-                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
-                  >
-                    Download Signed Copy
-                  </a>
-                  {!readOnlyPlanMode && !activeProposal.signedSoftcopy.verifiedByDean && (
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+              <SignedSoftcopyViewer
+                dataUrl={activeProposal.signedSoftcopy.dataUrl}
+                fileName={activeProposal.signedSoftcopy.fileName || "Signed_Approval.pdf"}
+                mimeType={activeProposal.signedSoftcopy.mimeType}
+                title={`Uploaded Signed Hardcopy Scan: ${activeProposal.signedSoftcopy.fileName}`}
+                subtitle={`Uploaded by ${activeProposal.signedSoftcopy.uploadedByName || activeProposal.studentName}${activeProposal.signedSoftcopy.verifiedByDean ? " • Verified by Dean KSAC" : ""}`}
+                actionSlot={
+                  !readOnlyPlanMode && !activeProposal.signedSoftcopy.verifiedByDean ? (
                     <button
                       type="button"
                       disabled={processingAction}
@@ -1686,24 +2233,9 @@ export default function DeanEventController({
                     >
                       Verify Signed Softcopy &amp; Complete
                     </button>
-                  )}
-                </div>
-              </div>
-
-              {activeProposal.signedSoftcopy.mimeType === "application/pdf" ? (
-                <iframe
-                  title="Signed Softcopy PDF"
-                  src={activeProposal.signedSoftcopy.dataUrl}
-                  className="h-[650px] w-full rounded-xl border border-zinc-200 bg-zinc-50"
-                />
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={activeProposal.signedSoftcopy.dataUrl}
-                  alt="Signed Hardcopy Scan"
-                  className="mx-auto max-h-[700px] rounded-xl border border-zinc-200"
-                />
-              )}
+                  ) : null
+                }
+              />
             </div>
           )}
         </div>
@@ -1841,7 +2373,9 @@ export default function DeanEventController({
             </div>
             <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-4">
               <span className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">Tracked Budget Records</span>
-              <span className="mt-1 block text-2xl font-semibold font-mono tabular-nums text-zinc-900">{budgets.length} Events</span>
+              <span className="mt-1 block text-2xl font-semibold font-mono tabular-nums text-zinc-900">
+                {budgets.length} {budgets.length === 1 ? "Event" : "Events"}
+              </span>
             </div>
           </div>
 
@@ -1959,64 +2493,196 @@ export default function DeanEventController({
                       </div>
                     )}
 
-                    <div className="pt-2 border-t border-zinc-100 flex items-center justify-between text-xs">
-                      <a
-                        href={file.dataUrl}
-                        download={file.fileName}
-                        className="text-zinc-900 hover:underline font-medium"
-                      >
-                        Download Asset
-                      </a>
-                      <span className="text-zinc-400 text-[11px]">{file.uploadedByName}</span>
+                    <div className="pt-2 border-t border-zinc-100 flex items-center justify-between text-xs gap-2">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewVaultFile(file)}
+                          className="text-zinc-900 hover:underline font-medium cursor-pointer"
+                        >
+                          View File
+                        </button>
+                        <a
+                          href={file.dataUrl}
+                          download={file.fileName}
+                          className="text-zinc-600 hover:text-zinc-900 hover:underline font-medium"
+                        >
+                          Download
+                        </a>
+                      </div>
+                      <span className="text-zinc-400 text-[11px] truncate">{file.uploadedByName}</span>
                     </div>
                   </div>
                 ))}
             </div>
           )}
+
+          {previewVaultFile && previewVaultFile.dataUrl && (
+            <div className="fixed inset-0 z-[70] bg-zinc-950/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+              <div className="bg-white rounded-2xl max-w-4xl w-full p-5 sm:p-6 shadow-lg border border-zinc-200/80">
+                <SignedSoftcopyViewer
+                  dataUrl={previewVaultFile.dataUrl}
+                  fileName={previewVaultFile.fileName}
+                  mimeType={previewVaultFile.mimeType}
+                  title={`${previewVaultFile.fileType}: ${previewVaultFile.fileName}`}
+                  subtitle={`${previewVaultFile.society}${previewVaultFile.eventName ? ` • ${previewVaultFile.eventName}` : ""}`}
+                  heightClass="h-[580px]"
+                  onClose={() => setPreviewVaultFile(null)}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* ==================== SUB-TAB 2: DEPARTMENT DIRECTORY MANAGER ==================== */}
+      {/* ==================== SUB-TAB 2: DEPARTMENT DIRECTORY & PER-LOGIN MAILER ==================== */}
       {subTab === "directory" && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Directory List */}
-          <div className="space-y-3 lg:col-span-7">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                Configured KIIT Departments &amp; Requirement Mappings
-              </h3>
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await dispatchGateway(GATEWAY_OPCODES.SAVE_DEPARTMENT_CONFIG, {
-                    mode: "RESET_DEFAULTS",
-                  });
-                  if (res.ok && res.data?.departments) {
-                    setDepartments(res.data.departments);
-                    setToast({
-                      type: "success",
-                      text: "Reset Department Directory to standard KIIT defaults.",
-                    });
-                  }
-                }}
-                className="text-xs font-medium text-zinc-700 underline hover:text-zinc-900 cursor-pointer"
-              >
-                Reset to Defaults
-              </button>
+        <div className="space-y-6">
+          {/* Per-Login Automated Mailer Credentials Card */}
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    My Automated Mailer Setup (Per-Login Credentials)
+                  </h3>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider border ${
+                      mailerConfig.configured
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200/80"
+                        : "bg-zinc-100 text-zinc-600 border-zinc-200/80"
+                    }`}
+                  >
+                    {mailerConfig.configured ? "Connected" : "Not Configured"}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Saved strictly for your current login. Other logins start blank with placeholders and cannot access your saved App Password or department emails.
+                </p>
+              </div>
+              {mailerConfig.configured && (
+                <button
+                  type="button"
+                  disabled={savingMailer}
+                  onClick={() => handleSaveMailerSettings(true)}
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  Erase My Mailer Settings
+                </button>
+              )}
             </div>
 
-            {departments.map((d) => (
-              <div
-                key={d.categoryKey}
-                className="rounded-xl border border-zinc-200/80 bg-white p-4 transition-colors hover:border-zinc-300 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]"
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Gmail / Sender Email *
+                </label>
+                <input
+                  type="email"
+                  value={smtpForm.smtpUser}
+                  onChange={(e) => setSmtpForm({ ...smtpForm, smtpUser: e.target.value })}
+                  placeholder="e.g. your.dean.mail@gmail.com"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  16-Char Google App Password *
+                </label>
+                <input
+                  type="password"
+                  value={smtpForm.smtpPassword}
+                  onChange={(e) => setSmtpForm({ ...smtpForm, smtpPassword: e.target.value })}
+                  placeholder={
+                    mailerConfig.configured
+                      ? `Saved (${mailerConfig.smtpPasswordMask}) — leave blank to keep`
+                      : "Enter 16-char Google App Password"
+                  }
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Sender Display Name
+                </label>
+                <input
+                  type="text"
+                  value={senderDisplayName}
+                  onChange={(e) => setSenderDisplayName(e.target.value)}
+                  placeholder="Office of the Dean, KSAC"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Reply-To Inbox
+                </label>
+                <input
+                  type="email"
+                  value={replyToEmail}
+                  onChange={(e) => setReplyToEmail(e.target.value)}
+                  placeholder="e.g. deantech@kiit.ac.in"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <p className="text-[11px] text-zinc-500">
+                Google App Password steps: Google Account &rarr; Security &rarr; Enable 2-Step Verification &rarr; App passwords &rarr; generate 16-char code.
+              </p>
+              <button
+                type="button"
+                disabled={savingMailer}
+                onClick={() => handleSaveMailerSettings(false)}
+                className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer shrink-0"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-zinc-700">
-                      Key: {d.categoryKey}
-                    </span>
-                    <h4 className="mt-1.5 text-sm font-semibold text-zinc-900">{d.name}</h4>
-                    <p className="text-xs font-medium text-zinc-700 mt-0.5">To: {d.primaryEmail}</p>
+                {savingMailer ? "Verifying & Saving..." : "Verify & Save My Mailer"}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Directory List */}
+            <div className="space-y-3 lg:col-span-7">
+              <div className="flex items-center justify-between">
+                <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Your Login&apos;s Saved Department Emails
+                </h3>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await dispatchGateway(GATEWAY_OPCODES.SAVE_DEPARTMENT_CONFIG, {
+                      mode: "RESET_DEFAULTS",
+                    });
+                    if (res.ok && res.data?.departments) {
+                      setDepartments(res.data.departments);
+                      setToast({
+                        type: "success",
+                        text: "Reset your saved department addresses to blank placeholders.",
+                      });
+                    }
+                  }}
+                  className="text-xs font-medium text-zinc-700 underline hover:text-zinc-900 cursor-pointer"
+                >
+                  Clear All to Placeholders
+                </button>
+              </div>
+
+              {departments.map((d) => (
+                <div
+                  key={d.categoryKey}
+                  className="rounded-xl border border-zinc-200/80 bg-white p-4 transition-colors hover:border-zinc-300 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-zinc-700">
+                        Key: {d.categoryKey}
+                      </span>
+                      <h4 className="mt-1.5 text-sm font-semibold text-zinc-900">{d.name}</h4>
+                      <p className={`text-xs font-medium mt-0.5 ${d.primaryEmail ? "text-zinc-700" : "text-zinc-400 italic"}`}>
+                        To: {d.primaryEmail || `Not configured — click Edit to set ${d.categoryKey} email`}
+                      </p>
                     {Array.isArray(d.ccEmails) && d.ccEmails.length > 0 && (
                       <p className="text-[11px] text-zinc-500">CC: {d.ccEmails.join(", ")}</p>
                     )}
@@ -2157,6 +2823,7 @@ export default function DeanEventController({
               {savingDept ? "Saving..." : "Save Department Configuration"}
             </button>
           </form>
+          </div>
         </div>
       )}
     </div>

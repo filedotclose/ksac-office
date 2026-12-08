@@ -1,42 +1,60 @@
+export type SocietyWing = "TECHNICAL" | "NON_TECHNICAL";
+
 export interface KSACSocietyConfig {
   name: string;
   room: string;
   category: string;
+  wing: SocietyWing;
 }
 
 export const KSAC_SOCIETIES: KSACSocietyConfig[] = [
-  { name: "KIIT Intl. Student Society", room: "KSAC Room 101 (International Lounge)", category: "Cultural & International" },
-  { name: "KIIT Film Society", room: "KSAC Room 102 (Film & Media Studio)", category: "Media & Arts" },
-  { name: "Kalakaar", room: "KSAC Room 103 (Dramatics & Theatre Bay)", category: "Performing Arts" },
-  { name: "TEDx KIIT University", room: "KSAC Room 104 (Idea & Speaker Incubator)", category: "Leadership & Ideas" },
-  { name: "KSHITIJ", room: "KSAC Room 105 (Literature & Cultural Bay)", category: "Literature & Culture" },
-  { name: "Kronicle", room: "KSAC Room 106 (Debating & MUN Hall)", category: "Debating & Literary" },
-  { name: "Kraya & Kuber", room: "KSAC Room 201 (Finance & Economics Bay)", category: "Finance & Commerce" },
-  { name: "Kraftovity", room: "KSAC Room 202 (Arts & Craft Atelier)", category: "Fine Arts" },
-  { name: "KORUS", room: "KSAC Room 203 (Music Jam Room & Audio Studio)", category: "Music & Performing Arts" },
-  { name: "Khwahishein", room: "KSAC Room 204 (Hindi Literary & Poetry Cell)", category: "Literary" },
-  { name: "Keurig", room: "KSAC Room 205 (Culinary & Hospitality Hub)", category: "Lifestyle & Hospitality" },
-  { name: "Kalliope", room: "KSAC Room 206 (Poetry & Creative Expression Wing)", category: "Literary & Poetry" },
-  { name: "KAEWS", room: "KSAC Room 207 (Animal Welfare & Eco Cell)", category: "Social Welfare & Environment" },
-  { name: "ENACTUS KISS-KIIT", room: "KSAC Room 301 (Social Entrepreneurship Lab)", category: "Social Entrepreneurship" },
-  { name: "Kamakshi & HeForShe", room: "KSAC Room 302 (Gender Equality & Social Cell)", category: "Social & Community" },
-  { name: "SPIC MACAY", room: "KSAC Room 303 (Classical Heritage & Music Room)", category: "Heritage & Culture" },
-  { name: "Qutopia", room: "KSAC Room 304 (Quizzing & Trivia Den)", category: "Knowledge & Quizzing" },
-  { name: "Kreative Eye", room: "KSAC Room 305 (Photography & Visual Design Studio)", category: "Visual Arts & Photography" },
-  { name: "KIIT Wordsmith", room: "KSAC Room 306 (Writing & Editorial Guild)", category: "Editorial & Writing" },
-  { name: "KIIT INT- MUN Society", room: "KSAC Room 307 (Model United Nations Chamber)", category: "International Relations & MUN" },
-  { name: "Khwaab", room: "KSAC Room 401 (Dance & Choreography Bay)", category: "Dance & Choreography" },
-  { name: "Kimaya", room: "KSAC Room 402 (Medical & First Aid Society)", category: "Health & First Aid" },
-  { name: "Kzarshion", room: "KSAC Room 403 (Fashion & Lifestyle Studio)", category: "Fashion & Design" },
-  { name: "IOT", room: "KSAC Room 404 (IoT & Embedded Systems Lab)", category: "Technology & Hardware" },
-  { name: "K - 1000", room: "KSAC Room 405 (Community Outreach & Tech Wing)", category: "Tech & Outreach" },
-  { name: "FED", room: "KSAC Room 406 (Front-End & App Developers Bay)", category: "Software Development" },
-  { name: "Cyber Vault", room: "KSAC Room 407 (Cybersecurity & Ethical Hacking Lab)", category: "Cybersecurity" },
-  { name: "KIIT Electrical Society", room: "KSAC Room 501 (Electrical & Hardware Lab)", category: "Engineering & Hardware" },
-  { name: "KIIT Robotics Society", room: "KSAC Room 502 (Robotics & Automation Hub)", category: "Robotics & AI" },
-  { name: "Konnexions", room: "KSAC Room 503 (Web Development & Tech Society)", category: "Web & Computing" },
-  { name: "KIIT Society For Civil Engineers", room: "KSAC Room 504 (Structural Design & CAD Lab)", category: "Engineering & Design" },
+  { name: "KIIT Intl. Student Society", room: "KSAC Room 101 (International Lounge)", category: "Cultural & International", wing: "NON_TECHNICAL" },
+  { name: "KIIT Film Society", room: "KSAC Room 102 (Film & Media Studio)", category: "Media & Arts", wing: "NON_TECHNICAL" },
+  { name: "Kalakaar", room: "KSAC Room 103 (Dramatics & Theatre Bay)", category: "Performing Arts", wing: "NON_TECHNICAL" },
+  { name: "TEDx KIIT University", room: "KSAC Room 104 (Idea & Speaker Incubator)", category: "Leadership & Ideas", wing: "NON_TECHNICAL" },
+  { name: "KSHITIJ", room: "KSAC Room 105 (Literature & Cultural Bay)", category: "Literature & Culture", wing: "NON_TECHNICAL" },
+  { name: "Kronicle", room: "KSAC Room 106 (Debating & MUN Hall)", category: "Debating & Literary", wing: "NON_TECHNICAL" },
+  { name: "Kraya & Kuber", room: "KSAC Room 201 (Finance & Economics Bay)", category: "Finance & Commerce", wing: "NON_TECHNICAL" },
+  { name: "Kraftovity", room: "KSAC Room 202 (Arts & Craft Atelier)", category: "Fine Arts", wing: "NON_TECHNICAL" },
+  { name: "KORUS", room: "KSAC Room 203 (Music Jam Room & Audio Studio)", category: "Music & Performing Arts", wing: "NON_TECHNICAL" },
+  { name: "Khwahishein", room: "KSAC Room 204 (Hindi Literary & Poetry Cell)", category: "Literary", wing: "NON_TECHNICAL" },
+  { name: "Keurig", room: "KSAC Room 205 (Culinary & Hospitality Hub)", category: "Lifestyle & Hospitality", wing: "NON_TECHNICAL" },
+  { name: "Kalliope", room: "KSAC Room 206 (Poetry & Creative Expression Wing)", category: "Literary & Poetry", wing: "NON_TECHNICAL" },
+  { name: "KAEWS", room: "KSAC Room 207 (Animal Welfare & Eco Cell)", category: "Social Welfare & Environment", wing: "NON_TECHNICAL" },
+  { name: "ENACTUS KISS-KIIT", room: "KSAC Room 301 (Social Entrepreneurship Lab)", category: "Social Entrepreneurship", wing: "NON_TECHNICAL" },
+  { name: "Kamakshi & HeForShe", room: "KSAC Room 302 (Gender Equality & Social Cell)", category: "Social & Community", wing: "NON_TECHNICAL" },
+  { name: "SPIC MACAY", room: "KSAC Room 303 (Classical Heritage & Music Room)", category: "Heritage & Culture", wing: "NON_TECHNICAL" },
+  { name: "Qutopia", room: "KSAC Room 304 (Quizzing & Trivia Den)", category: "Knowledge & Quizzing", wing: "NON_TECHNICAL" },
+  { name: "Kreative Eye", room: "KSAC Room 305 (Photography & Visual Design Studio)", category: "Visual Arts & Photography", wing: "NON_TECHNICAL" },
+  { name: "KIIT Wordsmith", room: "KSAC Room 306 (Writing & Editorial Guild)", category: "Editorial & Writing", wing: "NON_TECHNICAL" },
+  { name: "KIIT INT- MUN Society", room: "KSAC Room 307 (Model United Nations Chamber)", category: "International Relations & MUN", wing: "NON_TECHNICAL" },
+  { name: "Khwaab", room: "KSAC Room 401 (Dance & Choreography Bay)", category: "Dance & Choreography", wing: "NON_TECHNICAL" },
+  { name: "Kimaya", room: "KSAC Room 402 (Medical & First Aid Society)", category: "Health & First Aid", wing: "NON_TECHNICAL" },
+  { name: "Kzarshion", room: "KSAC Room 403 (Fashion & Lifestyle Studio)", category: "Fashion & Design", wing: "NON_TECHNICAL" },
+  { name: "IOT", room: "KSAC Room 404 (IoT & Embedded Systems Lab)", category: "Technology & Hardware", wing: "TECHNICAL" },
+  { name: "K - 1000", room: "KSAC Room 405 (Community Outreach & Tech Wing)", category: "Tech & Outreach", wing: "TECHNICAL" },
+  { name: "FED", room: "KSAC Room 406 (Front-End & App Developers Bay)", category: "Software Development", wing: "TECHNICAL" },
+  { name: "Cyber Vault", room: "KSAC Room 407 (Cybersecurity & Ethical Hacking Lab)", category: "Cybersecurity", wing: "TECHNICAL" },
+  { name: "KIIT Electrical Society", room: "KSAC Room 501 (Electrical & Hardware Lab)", category: "Engineering & Hardware", wing: "TECHNICAL" },
+  { name: "KIIT Robotics Society", room: "KSAC Room 502 (Robotics & Automation Hub)", category: "Robotics & AI", wing: "TECHNICAL" },
+  { name: "Konnexions", room: "KSAC Room 503 (Web Development & Tech Society)", category: "Web & Computing", wing: "TECHNICAL" },
+  { name: "KIIT Society For Civil Engineers", room: "KSAC Room 504 (Structural Design & CAD Lab)", category: "Engineering & Design", wing: "TECHNICAL" },
 ];
+
+export function getSocietyWing(societyName: string): SocietyWing {
+  const clean = (societyName || "").trim().toLowerCase();
+  const match = KSAC_SOCIETIES.find(
+    (s) =>
+      s.name.toLowerCase() === clean ||
+      clean.includes(s.name.toLowerCase()) ||
+      s.name.toLowerCase().includes(clean)
+  );
+  return match?.wing || "NON_TECHNICAL";
+}
+
+export function getSocietiesForWing(wing: SocietyWing): string[] {
+  return KSAC_SOCIETIES.filter((s) => s.wing === wing).map((s) => s.name);
+}
 
 export const KSAC_CENTRAL_ROOMS = [
   "KSAC Central Auditorium (Main Stage)",

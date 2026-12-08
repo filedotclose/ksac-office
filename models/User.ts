@@ -33,6 +33,10 @@ const userSchema = new mongoose.Schema({
     required: true,
   },
   department: { type: String }, // e.g. "School of Computer Engineering" for FIC
+  deanWing: {
+    type: String,
+    enum: ["TECHNICAL", "NON_TECHNICAL", "ALL"],
+  },
   hostel: {
     type: String,
     default: "KP-7A",
@@ -76,6 +80,11 @@ userSchema.index({ "societyPositions.society": 1 });
 
 if (mongoose.models.user && !mongoose.models.user.schema.path("tokenVersion")) {
   mongoose.models.user.schema.add({ tokenVersion: { type: Number, default: 0 } });
+}
+if (mongoose.models.user && !mongoose.models.user.schema.path("deanWing")) {
+  mongoose.models.user.schema.add({
+    deanWing: { type: String, enum: ["TECHNICAL", "NON_TECHNICAL", "ALL"] },
+  });
 }
 
 export default mongoose.models.user || mongoose.model("user", userSchema);

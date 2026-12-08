@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 
-export const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024; // 8 MB (supports scanned signed PDF/image uploads)
+export const MAX_PAYLOAD_BYTES = 12 * 1024 * 1024; // 12 MB (accommodates 5 MB file + base64 + gateway encoding)
 
 /**
  * Safely parses and validates JSON body with strict size checks.

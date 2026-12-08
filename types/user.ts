@@ -10,6 +10,8 @@
   | "president"
   | "vice_president";
 
+export type DeanWing = "TECHNICAL" | "NON_TECHNICAL" | "ALL";
+
 export interface ISocietyPosition {
   society: string;
   position: "President" | "Vice-President" | string;
@@ -22,6 +24,7 @@ export interface IUser {
   rollNo: string;
   email: string;
   role: Role;
+  deanWing?: DeanWing;
   department?: string;
   hostel?: string;
   isSocietyLead?: boolean;

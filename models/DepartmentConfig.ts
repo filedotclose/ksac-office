@@ -1,6 +1,12 @@
 import mongoose from "mongoose";
 
 const departmentConfigSchema = new mongoose.Schema({
+  ownerEmail: {
+    type: String,
+    required: true,
+    lowercase: true,
+    trim: true,
+  },
   name: {
     type: String,
     required: true,
@@ -9,13 +15,12 @@ const departmentConfigSchema = new mongoose.Schema({
   categoryKey: {
     type: String,
     required: true,
-    unique: true,
     uppercase: true,
     trim: true,
   },
   primaryEmail: {
     type: String,
-    required: true,
+    default: "",
     trim: true,
   },
   ccEmails: {
@@ -46,5 +51,10 @@ const departmentConfigSchema = new mongoose.Schema({
   },
 });
 
-export default mongoose.models.departmentConfig ||
-  mongoose.model("departmentConfig", departmentConfigSchema);
+departmentConfigSchema.index({ ownerEmail: 1, categoryKey: 1 }, { unique: true });
+
+if (mongoose.models.departmentConfig) {
+  delete mongoose.models.departmentConfig;
+}
+
+export default mongoose.model("departmentConfig", departmentConfigSchema);

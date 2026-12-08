@@ -14,10 +14,13 @@ import {
   formatIndianCurrency,
   isAuthorizedForEventProposal,
   isDeanOrSuperAdmin,
+  isDocumentApprovedForPrint,
   getUserDesignation,
+  isProposalLockedFromEditing,
 } from "@/lib/eventProposalPresets";
 import { KSAC_SOCIETIES } from "@/lib/ksacSocieties";
 import EventProposalDocument from "./EventProposalDocument";
+import SignedSoftcopyViewer from "./SignedSoftcopyViewer";
 
 interface Props {
   user: IUser;
@@ -44,7 +47,9 @@ export default function StudentEventProposals({
 
   // View Mode: "list" | "builder" | "preview"
   const [viewMode, setViewMode] = useState<"list" | "builder" | "preview" | "rough">("list");
+  const [previewReturnMode, setPreviewReturnMode] = useState<"list" | "builder">("list");
   const [selectedProposal, setSelectedProposal] = useState<any | null>(null);
+  const [viewingSoftcopy, setViewingSoftcopy] = useState<any | null>(null);
 
   // Form State
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -63,6 +68,7 @@ export default function StudentEventProposals({
   );
   const [venueCampus, setVenueCampus] = useState("Campus 25");
   const [ocHeadcount, setOcHeadcount] = useState(30);
+  const [expectedParticipants, setExpectedParticipants] = useState(100);
   const [notesheetRecipient, setNotesheetRecipient] = useState(
     "The Pro-Vice Chancellor (Admin)-cum-Registrar\nKIIT-DU"
   );
@@ -303,8 +309,7 @@ export default function StudentEventProposals({
     })
   );
 
-  const fetchProposals = async () => {
-    setLoading(true);
+  const loadProposalsData = async () => {
     try {
       const res = await dispatchGateway(GATEWAY_OPCODES.FETCH_EVENT_PROPOSALS);
       if (res.ok && res.data && Array.isArray(res.data.proposals)) {
@@ -323,17 +328,21 @@ export default function StudentEventProposals({
     }
   };
 
-  useEffect(() => {
-    fetchProposals();
-  }, []);
+  const fetchProposals = async () => {
+    setLoading(true);
+    await loadProposalsData();
+  };
 
   useEffect(() => {
-    if (initialProposalToEdit) {
-      handleEditProposal(initialProposalToEdit);
-      if (onClearExternalEdit) onClearExternalEdit();
-    }
+    let active = true;
+    (async () => {
+      if (active) await loadProposalsData();
+    })();
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialProposalToEdit]);
+  }, []);
 
   const computedBudgetTotal = enabledSections.includes("BUDGET")
     ? budgetItems.reduce((sum, item) => sum + (Number(item.totalCost) || 0), 0)
@@ -369,6 +378,7 @@ export default function StudentEventProposals({
     submissionDate,
     venueCampus,
     ocHeadcount,
+    expectedParticipants,
     notesheetRecipient,
     notesheetIntro,
     background: background || "Event background description will appear here.",
@@ -502,6 +512,7 @@ export default function StudentEventProposals({
     setDateDisplay("");
     setVenueCampus("Campus 25");
     setOcHeadcount(30);
+    setExpectedParticipants(100);
     setNotesheetIntro("");
     setBackground("");
     setSummary("");
@@ -542,6 +553,7 @@ export default function StudentEventProposals({
     setSubmissionDate(p.submissionDate || "");
     setVenueCampus(p.venueCampus || "Campus 25");
     setOcHeadcount(p.ocHeadcount || 30);
+    setExpectedParticipants(p.expectedParticipants || 100);
     setNotesheetRecipient(
       p.notesheetRecipient || "The Pro-Vice Chancellor (Admin)-cum-Registrar\nKIIT-DU"
     );
@@ -576,6 +588,16 @@ export default function StudentEventProposals({
     if (Array.isArray(p.signatories) && p.signatories.length > 0) setSignatories(p.signatories);
     setViewMode("builder");
   };
+
+  useEffect(() => {
+    if (!initialProposalToEdit) return;
+    const timer = setTimeout(() => {
+      handleEditProposal(initialProposalToEdit);
+      if (onClearExternalEdit) onClearExternalEdit();
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialProposalToEdit]);
 
   const handleAddSectionFromDropdown = () => {
     if (!selectedSectionDropdown) return;
@@ -625,7 +647,9 @@ export default function StudentEventProposals({
         type: "success",
         text: saveAsDraft
           ? "Event proposal saved as Draft."
-          : "Event proposal submitted to Dean KSAC for departmental review & email dispatch!",
+          : approvalTrack === "EXPEDITED"
+          ? "Expedited proposal submitted for Faculty In-Charge & Dean KSAC review!"
+          : "Event proposal submitted to Faculty In-Charge (FIC) for review!",
       });
       await fetchProposals();
       setViewMode("list");
@@ -655,10 +679,21 @@ export default function StudentEventProposals({
         reader.readAsDataURL(file);
       });
 
+      const inferUploadMimeType = (f: File): string => {
+        const rawType = (f.type || "").toLowerCase();
+        if (rawType === "image/jpg") return "image/jpeg";
+        if (["application/pdf", "image/png", "image/jpeg", "image/webp"].includes(rawType)) return rawType;
+        const lower = f.name.toLowerCase();
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        return "application/pdf";
+      };
+
       const res = await dispatchGateway(GATEWAY_OPCODES.UPLOAD_SIGNED_SOFTCOPY, {
         proposalId,
         fileName: file.name,
-        mimeType: file.type || "application/pdf",
+        mimeType: inferUploadMimeType(file),
         dataUrl,
       });
 
@@ -724,17 +759,34 @@ export default function StudentEventProposals({
     }
   };
 
+  const activeProposals = proposals.filter((p) => !p.isArchived);
+  const archivedCount = proposals.filter((p) => Boolean(p.isArchived)).length;
+
   // KPI Counts
-  const pendingCount = proposals.filter((p) => p.status === "SUBMITTED").length;
-  const approvedCount = proposals.filter((p) => p.status === "APPROVED").length;
-  const softcopyCount = proposals.filter(
+  const UNDER_REVIEW_STATUSES = ["SUBMITTED", "PENDING_FIC", "PENDING_DEAN"];
+  const REVISION_STATUSES = ["REVISION_REQUESTED", "REVISION_REQUESTED_FIC", "REVISION_REQUESTED_DEAN"];
+  const pendingCount = activeProposals.filter((p) => UNDER_REVIEW_STATUSES.includes(p.status)).length;
+  const approvedCount = activeProposals.filter((p) => p.status === "APPROVED").length;
+  const softcopyCount = activeProposals.filter(
     (p) => p.status === "SIGNED_SOFTCOPY_SUBMITTED" || p.status === "COMPLETED"
   ).length;
-  const revisionCount = proposals.filter((p) => p.status === "REVISION_REQUESTED").length;
+  const revisionCount = activeProposals.filter((p) => REVISION_STATUSES.includes(p.status)).length;
 
   // Filtered Proposals
   const filteredProposals = proposals.filter((p) => {
-    const matchesStatus = statusFilter === "ALL" ? true : p.status === statusFilter;
+    const matchesStatus =
+      statusFilter === "ARCHIVED"
+        ? Boolean(p.isArchived)
+        : !p.isArchived &&
+          (statusFilter === "ALL"
+            ? true
+            : statusFilter === "SUBMITTED"
+            ? UNDER_REVIEW_STATUSES.includes(p.status)
+            : statusFilter === "REVISION_REQUESTED"
+            ? REVISION_STATUSES.includes(p.status)
+            : statusFilter === "SIGNED_SOFTCOPY_SUBMITTED"
+            ? p.status === "SIGNED_SOFTCOPY_SUBMITTED" || p.status === "COMPLETED"
+            : p.status === statusFilter);
     const q = searchQuery.trim().toLowerCase();
     if (!q) return matchesStatus;
     const matchesSearch =
@@ -777,9 +829,14 @@ export default function StudentEventProposals({
                 </>
               )}
             </div>
-            <h2 className="mt-2.5 text-xl sm:text-2xl font-semibold text-zinc-900 tracking-tight">
-              {isLead ? "Event Approval & Notesheet Builder" : "Campus Event Directory & Notices"}
-            </h2>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl sm:text-2xl font-semibold text-zinc-900 tracking-tight">
+                {isLead ? "Event Approval & Notesheet Builder" : "Campus Event Directory & Notices"}
+              </h2>
+              <span className="rounded-md border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700">
+                Welcome, <strong className="font-semibold text-zinc-900">{user.name}</strong>
+              </span>
+            </div>
             <p className="mt-1 text-xs sm:text-sm text-zinc-500 max-w-2xl leading-relaxed">
               {isLead
                 ? "Build modular proposals & requirements, route through FIC & Dean KSAC review, print formal A4 notesheets for signatures, and upload verified softcopies."
@@ -815,6 +872,7 @@ export default function StudentEventProposals({
                     type="button"
                     onClick={() => {
                       setSelectedProposal(buildLiveProposalSnapshot());
+                      setPreviewReturnMode("builder");
                       setViewMode("preview");
                     }}
                     className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-50 cursor-pointer"
@@ -906,7 +964,7 @@ export default function StudentEventProposals({
             </div>
 
             {/* Form */}
-            <form onSubmit={handleSaveRoughRequest} className="mt-6 space-y-4 max-w-3xl">
+            <form onSubmit={handleSaveRoughRequest} className="mt-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500 mb-1.5">
@@ -1159,11 +1217,12 @@ export default function StudentEventProposals({
           <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-3.5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
               {[
-                { id: "ALL", label: `All (${proposals.length})` },
+                { id: "ALL", label: `All (${activeProposals.length})` },
                 { id: "SUBMITTED", label: `Under Review (${pendingCount})` },
                 { id: "APPROVED", label: `Approved (${approvedCount})` },
                 { id: "SIGNED_SOFTCOPY_SUBMITTED", label: `Signed Scans (${softcopyCount})` },
                 { id: "REVISION_REQUESTED", label: `Revision (${revisionCount})` },
+                { id: "ARCHIVED", label: `Archived (${archivedCount})` },
               ].map((st) => (
                 <button
                   key={st.id}
@@ -1347,6 +1406,7 @@ export default function StudentEventProposals({
                           type="button"
                           onClick={() => {
                             setSelectedProposal(p);
+                            setPreviewReturnMode("list");
                             setViewMode("preview");
                           }}
                           className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
@@ -1362,13 +1422,14 @@ export default function StudentEventProposals({
                             : "View Approved Event Notice & Document"}
                         </button>
 
-                        {(isDeanUser ||
-                          (isLead &&
-                            (p.status === "DRAFT" ||
-                              p.status === "PENDING_FIC" ||
-                              p.status === "REVISION_REQUESTED_FIC" ||
-                              p.status === "REVISION_REQUESTED_DEAN" ||
-                              p.status === "REVISION_REQUESTED"))) && (
+                        {!isProposalLockedFromEditing(p) &&
+                          (isDeanUser ||
+                            (isLead &&
+                              (p.status === "DRAFT" ||
+                                p.status === "PENDING_FIC" ||
+                                p.status === "REVISION_REQUESTED_FIC" ||
+                                p.status === "REVISION_REQUESTED_DEAN" ||
+                                p.status === "REVISION_REQUESTED"))) && (
                             <button
                               type="button"
                               onClick={() => handleEditProposal(p)}
@@ -1383,15 +1444,20 @@ export default function StudentEventProposals({
                       {isPrintUnlocked && (
                         <div className="flex flex-wrap items-center gap-2">
                           {p.signedSoftcopy?.dataUrl && (
-                            <a
-                              href={p.signedSoftcopy.dataUrl}
-                              download={p.signedSoftcopy.fileName || `${p.eventName}_Signed.pdf`}
-                              className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 transition-colors"
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewingSoftcopy({
+                                  ...p.signedSoftcopy,
+                                  eventName: p.eventName,
+                                })
+                              }
+                              className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
                             >
-                              {p.signedSoftcopy.verifiedByDean ? "Verified Softcopy" : "Uploaded Signed Copy"}
-                            </a>
+                              {p.signedSoftcopy.verifiedByDean ? "View Verified Softcopy" : "View Uploaded Scan"}
+                            </button>
                           )}
-                          {isLead && (
+                          {isLead && !isProposalLockedFromEditing(p) && (
                             <label className="cursor-pointer rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50">
                               {uploadingId === p._id
                                 ? "Uploading Scan..."
@@ -1406,6 +1472,7 @@ export default function StudentEventProposals({
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
                                   if (file) handleUploadSignedCopy(p._id, file);
+                                  e.target.value = "";
                                 }}
                               />
                             </label>
@@ -1702,7 +1769,13 @@ export default function StudentEventProposals({
                       : "Custom Campus..."
                   }
                   onChange={(e) => {
-                    if (e.target.value !== "Custom Campus...") setVenueCampus(e.target.value);
+                    if (e.target.value === "Custom Campus...") {
+                      if (SMART_ITEM_PRESETS.CAMPUS.includes(venueCampus)) {
+                        setVenueCampus("Campus 6 Auditorium & Campus 25 KSAC");
+                      }
+                    } else {
+                      setVenueCampus(e.target.value);
+                    }
                   }}
                   className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 >
@@ -1712,6 +1785,16 @@ export default function StudentEventProposals({
                     </option>
                   ))}
                 </select>
+                {!SMART_ITEM_PRESETS.CAMPUS.includes(venueCampus) && (
+                  <input
+                    type="text"
+                    aria-label="Custom Campus Name"
+                    value={venueCampus}
+                    onChange={(e) => setVenueCampus(e.target.value)}
+                    placeholder="Enter custom campus / venue..."
+                    className="mt-2 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
+                  />
+                )}
               </div>
 
               <div>
@@ -1723,6 +1806,19 @@ export default function StudentEventProposals({
                   min={1}
                   value={ocHeadcount}
                   onChange={(e) => setOcHeadcount(parseInt(e.target.value, 10) || 30)}
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
+                  Expected Participants
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={expectedParticipants}
+                  onChange={(e) => setExpectedParticipants(parseInt(e.target.value, 10) || 100)}
                   className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
@@ -1746,6 +1842,19 @@ export default function StudentEventProposals({
                   </option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
+                Custom Notesheet Intro Paragraph (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={notesheetIntro}
+                onChange={(e) => setNotesheetIntro(e.target.value)}
+                placeholder="Leave blank to auto-generate the standard formal KSAC notesheet opening paragraph..."
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white p-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
+              />
             </div>
 
             <div>
@@ -1850,7 +1959,7 @@ export default function StudentEventProposals({
               {subEvents.map((se, idx) => (
                 <div
                   key={idx}
-                  className="grid gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-4 sm:grid-cols-4"
+                  className="grid gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
                 >
                   <input
                     type="text"
@@ -1861,7 +1970,7 @@ export default function StudentEventProposals({
                       setSubEvents(next);
                     }}
                     placeholder="Sub-Event / Round Name (e.g. HACQUIRE)"
-                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
+                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
                   />
                   <input
                     type="text"
@@ -1872,9 +1981,9 @@ export default function StudentEventProposals({
                       setSubEvents(next);
                     }}
                     placeholder="Day 1 / 22 August 2026"
-                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <input
                       type="text"
                       value={se.timings}
@@ -1884,12 +1993,12 @@ export default function StudentEventProposals({
                         setSubEvents(next);
                       }}
                       placeholder="8 AM to 6 PM"
-                      className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setSubEvents(subEvents.filter((_, i) => i !== idx))}
-                      className="px-2 py-1 text-xs font-medium text-red-600 hover:text-red-700 transition-colors cursor-pointer"
+                      className="px-2 py-1 text-xs font-medium text-red-600 hover:text-red-700 transition-colors cursor-pointer shrink-0"
                       title="Remove sub-event"
                     >
                       &times;
@@ -1904,7 +2013,7 @@ export default function StudentEventProposals({
                       setSubEvents(next);
                     }}
                     placeholder="Describe this sub-event or round..."
-                    className="rounded-lg border border-zinc-200 bg-white p-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-4"
+                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white p-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2 lg:col-span-4"
                   />
                 </div>
               ))}
@@ -2003,7 +2112,7 @@ export default function StudentEventProposals({
                 {venueRequirements.map((v, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-6 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 items-center"
                   >
                     <select
                       aria-label="Venue Type Preset"
@@ -2021,7 +2130,7 @@ export default function StudentEventProposals({
                         }
                         setVenueRequirements(next);
                       }}
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.VENUE.map((opt) => (
                         <option key={opt} value={opt}>
@@ -2038,7 +2147,7 @@ export default function StudentEventProposals({
                         setVenueRequirements(next);
                       }}
                       placeholder="Venue (e.g. Lecture Hall)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2049,7 +2158,7 @@ export default function StudentEventProposals({
                         setVenueRequirements(next);
                       }}
                       placeholder="Campus (e.g. Campus 25)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2060,7 +2169,7 @@ export default function StudentEventProposals({
                         setVenueRequirements(next);
                       }}
                       placeholder="Date (e.g. 20th Sept 2026)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2071,9 +2180,9 @@ export default function StudentEventProposals({
                         setVenueRequirements(next);
                       }}
                       placeholder="Timings (e.g. 8:30 AM - 7:30 PM)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0 sm:col-span-2 lg:col-span-2">
                       <input
                         type="number"
                         min={1}
@@ -2084,7 +2193,7 @@ export default function StudentEventProposals({
                           setVenueRequirements(next);
                         }}
                         placeholder="Qty"
-                        className="w-16 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                        className="w-14 shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <input
                         type="text"
@@ -2094,15 +2203,15 @@ export default function StudentEventProposals({
                           next[idx].details = e.target.value;
                           setVenueRequirements(next);
                         }}
-                        placeholder="Details / Requirements"
-                        className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                        placeholder="Details"
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setVenueRequirements(venueRequirements.filter((_, i) => i !== idx))
                         }
-                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove row"
                       >
                         &times;
@@ -2155,7 +2264,7 @@ export default function StudentEventProposals({
                 {technicalRequirements.map((t, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-6 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 items-center"
                   >
                     <select
                       aria-label="Technical Item Preset"
@@ -2173,7 +2282,7 @@ export default function StudentEventProposals({
                         }
                         setTechnicalRequirements(next);
                       }}
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.TECHNICAL.map((opt) => (
                         <option key={opt} value={opt}>
@@ -2190,7 +2299,7 @@ export default function StudentEventProposals({
                         setTechnicalRequirements(next);
                       }}
                       placeholder="Item name"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2201,7 +2310,7 @@ export default function StudentEventProposals({
                         setTechnicalRequirements(next);
                       }}
                       placeholder="Qty (e.g. 2)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2212,20 +2321,20 @@ export default function StudentEventProposals({
                         setTechnicalRequirements(next);
                       }}
                       placeholder="Dates"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
-                      value={t.venue}
+                      value={t.venue ?? t.campus ?? ""}
                       onChange={(e) => {
                         const next = [...technicalRequirements];
                         next[idx].venue = e.target.value;
                         setTechnicalRequirements(next);
                       }}
                       placeholder="Venue / Campus"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0 sm:col-span-2 lg:col-span-2">
                       <input
                         type="text"
                         value={t.details}
@@ -2235,14 +2344,14 @@ export default function StudentEventProposals({
                           setTechnicalRequirements(next);
                         }}
                         placeholder="Details"
-                        className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setTechnicalRequirements(technicalRequirements.filter((_, i) => i !== idx))
                         }
-                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove row"
                       >
                         &times;
@@ -2293,7 +2402,7 @@ export default function StudentEventProposals({
                 {foodRequirements.map((f, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-5 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 items-center"
                   >
                     <select
                       aria-label="Food Item Preset"
@@ -2311,7 +2420,7 @@ export default function StudentEventProposals({
                         }
                         setFoodRequirements(next);
                       }}
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.FOOD.map((opt) => (
                         <option key={opt} value={opt}>
@@ -2328,7 +2437,7 @@ export default function StudentEventProposals({
                         setFoodRequirements(next);
                       }}
                       placeholder="Requirement Item"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2339,7 +2448,7 @@ export default function StudentEventProposals({
                         setFoodRequirements(next);
                       }}
                       placeholder="Qty (e.g. 250)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2350,9 +2459,9 @@ export default function StudentEventProposals({
                         setFoodRequirements(next);
                       }}
                       placeholder="Dates"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0 sm:col-span-2 lg:col-span-2">
                       <input
                         type="text"
                         value={f.details}
@@ -2362,14 +2471,14 @@ export default function StudentEventProposals({
                           setFoodRequirements(next);
                         }}
                         placeholder="Details"
-                        className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setFoodRequirements(foodRequirements.filter((_, i) => i !== idx))
                         }
-                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove row"
                       >
                         &times;
@@ -2421,7 +2530,7 @@ export default function StudentEventProposals({
                 {marketingRequirements.map((m, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-5 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 items-center"
                   >
                     <select
                       aria-label="Marketing Item Preset"
@@ -2439,7 +2548,7 @@ export default function StudentEventProposals({
                         }
                         setMarketingRequirements(next);
                       }}
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.MARKETING.map((opt) => (
                         <option key={opt} value={opt}>
@@ -2456,7 +2565,7 @@ export default function StudentEventProposals({
                         setMarketingRequirements(next);
                       }}
                       placeholder="Item / Requirement"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2467,7 +2576,7 @@ export default function StudentEventProposals({
                         setMarketingRequirements(next);
                       }}
                       placeholder="Campuses (e.g. Campus 3, 6, 25)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2478,9 +2587,9 @@ export default function StudentEventProposals({
                         setMarketingRequirements(next);
                       }}
                       placeholder="Date / Interval (e.g. 03/08 - 20/08)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0 sm:col-span-2 lg:col-span-2">
                       <input
                         type="text"
                         value={m.details}
@@ -2490,14 +2599,14 @@ export default function StudentEventProposals({
                           setMarketingRequirements(next);
                         }}
                         placeholder="Purpose / Details"
-                        className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setMarketingRequirements(marketingRequirements.filter((_, i) => i !== idx))
                         }
-                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove row"
                       >
                         &times;
@@ -2553,7 +2662,7 @@ export default function StudentEventProposals({
                 {budgetItems.map((b, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-6 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 items-center"
                   >
                     <select
                       aria-label="Budget Item Preset"
@@ -2578,7 +2687,7 @@ export default function StudentEventProposals({
                         }
                         setBudgetItems(next);
                       }}
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.BUDGET.map((p) => (
                         <option key={p.label} value={p.label}>
@@ -2595,7 +2704,7 @@ export default function StudentEventProposals({
                         setBudgetItems(next);
                       }}
                       placeholder="Particulars / Item Name"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
+                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2610,7 +2719,7 @@ export default function StudentEventProposals({
                         setBudgetItems(next);
                       }}
                       placeholder="Qty (e.g. 25)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2625,9 +2734,9 @@ export default function StudentEventProposals({
                         setBudgetItems(next);
                       }}
                       placeholder="Unit Price (INR)"
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0 sm:col-span-2 lg:col-span-2">
                       <input
                         type="number"
                         value={b.totalCost}
@@ -2636,12 +2745,12 @@ export default function StudentEventProposals({
                           next[idx].totalCost = parseInt(e.target.value, 10) || 0;
                           setBudgetItems(next);
                         }}
-                        className="flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setBudgetItems(budgetItems.filter((_, i) => i !== idx))}
-                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove item"
                       >
                         &times;
@@ -2680,7 +2789,7 @@ export default function StudentEventProposals({
               </div>
               <div className="space-y-2.5">
                 {revenueItems.map((r, idx) => (
-                  <div key={idx} className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-4 items-center">
+                  <div key={idx} className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-4 items-center">
                     <input
                       type="text"
                       value={r.source}
@@ -2690,7 +2799,7 @@ export default function StudentEventProposals({
                         setRevenueItems(next);
                       }}
                       placeholder="Source (e.g. Participants Registration)"
-                      className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
+                      className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
                     />
                     <input
                       type="text"
@@ -2701,9 +2810,9 @@ export default function StudentEventProposals({
                         setRevenueItems(next);
                       }}
                       placeholder="Formula (e.g. 200x1000)"
-                      className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <input
                         type="number"
                         value={r.total}
@@ -2713,12 +2822,12 @@ export default function StudentEventProposals({
                           setRevenueItems(next);
                         }}
                         placeholder="Total Rs."
-                        className="flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setRevenueItems(revenueItems.filter((_, i) => i !== idx))}
-                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove source"
                       >
                         &times;
@@ -2810,7 +2919,7 @@ export default function StudentEventProposals({
               {signatories.map((sig, idx) => (
                 <div
                   key={idx}
-                  className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-4 items-center"
+                  className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-4 items-center"
                 >
                   <input
                     type="text"
@@ -2821,7 +2930,7 @@ export default function StudentEventProposals({
                       setSignatories(next);
                     }}
                     placeholder="Optional Name (e.g. Dr. Ajit Kumar Pasayat)"
-                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                   <input
                     type="text"
@@ -2833,9 +2942,9 @@ export default function StudentEventProposals({
                       setSignatories(next);
                     }}
                     placeholder="Designation (e.g. FIC, FED KIIT / Registrar)"
-                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
+                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
                   />
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <select
                       aria-label="Signatory Placement"
                       value={sig.location}
@@ -2844,7 +2953,7 @@ export default function StudentEventProposals({
                         next[idx].location = e.target.value;
                         setSignatories(next);
                       }}
-                      className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       <option value="FOOTER">Proposal Footer</option>
                       <option value="NOTESHEET">Page 1 Notesheet</option>
@@ -2853,7 +2962,7 @@ export default function StudentEventProposals({
                     <button
                       type="button"
                       onClick={() => setSignatories(signatories.filter((_, i) => i !== idx))}
-                      className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                      className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                       title="Remove block"
                     >
                       &times;
@@ -3483,11 +3592,12 @@ export default function StudentEventProposals({
           </div>
 
           {/* SUBMIT / SAVE ACTIONS */}
-          <div className="sticky bottom-4 z-20 flex flex-wrap items-center justify-end gap-2.5 rounded-2xl border border-zinc-200/90 bg-white/95 p-4 shadow-sm backdrop-blur-md">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
             <button
               type="button"
               onClick={() => {
                 setSelectedProposal(buildLiveProposalSnapshot());
+                setPreviewReturnMode("builder");
                 setViewMode("preview");
               }}
               className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
@@ -3520,9 +3630,25 @@ export default function StudentEventProposals({
       {viewMode === "preview" && selectedProposal && (
         <EventProposalDocument
           proposal={selectedProposal}
-          canPrint={true}
-          onClose={() => setViewMode("list")}
+          canPrint={isDeanUser || isDocumentApprovedForPrint(selectedProposal.status)}
+          onClose={() => setViewMode(previewReturnMode)}
         />
+      )}
+
+      {viewingSoftcopy && viewingSoftcopy.dataUrl && (
+        <div className="fixed inset-0 z-[70] bg-zinc-950/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-5 sm:p-6 shadow-lg border border-zinc-200/80">
+            <SignedSoftcopyViewer
+              dataUrl={viewingSoftcopy.dataUrl}
+              fileName={viewingSoftcopy.fileName || "Signed_Approval_Copy.pdf"}
+              mimeType={viewingSoftcopy.mimeType}
+              title={`Signed Hardcopy Scan${viewingSoftcopy.eventName ? ` — ${viewingSoftcopy.eventName}` : ""}`}
+              subtitle={`Uploaded by ${viewingSoftcopy.uploadedByName || "Society Lead"}${viewingSoftcopy.verifiedByDean ? " • Verified by Dean KSAC" : " • Awaiting Dean Verification"}`}
+              heightClass="h-[600px]"
+              onClose={() => setViewingSoftcopy(null)}
+            />
+          </div>
+        </div>
       )}
     </div>
   );
