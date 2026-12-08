@@ -4,11 +4,14 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { IUser } from "@/types/user";
 import Navbar from "@/components/Navbar";
-import StudentEventProposals from "@/components/dashboard/StudentEventProposals";
-import DeanEventController from "@/components/dashboard/DeanEventController";
-import FICViewController from "@/components/dashboard/FICViewController";
+import OfficeMasthead from "@/components/OfficeMasthead";
+import HubNavigation, { type HubGroup } from "@/components/dashboard/HubNavigation";
+import StudentEventProposals, { type ProposalView } from "@/components/dashboard/StudentEventProposals";
+import DeanEventController, { type DeanSection } from "@/components/dashboard/DeanEventController";
+import FICViewController, { type FacultySection } from "@/components/dashboard/FICViewController";
 import SuperadminUserManager from "@/components/dashboard/SuperadminUserManager";
 import {
+  getUserDesignation,
   isAuthorizedForEventProposal,
   isDeanOrSuperAdmin,
   isFicRole,
@@ -21,6 +24,9 @@ export default function DashboardPage() {
   const [user, setUser] = useState<IUser | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [activeView, setActiveView] = useState<"controller" | "fic" | "builder" | "users">("controller");
+  const [deanSection, setDeanSection] = useState<DeanSection>("proposals");
+  const [facultySection, setFacultySection] = useState<FacultySection>("proposals");
+  const [proposalView, setProposalView] = useState<ProposalView>("list");
   const [externalEditProposal, setExternalEditProposal] = useState<any | null>(null);
 
   useEffect(() => {
@@ -99,98 +105,117 @@ export default function DashboardPage() {
       ? [{ society: "KSAC", position: defaultLeadPos }]
       : [{ society: "General Student Body", position: "Student" }];
 
+  type HubIcon = HubGroup["items"][number]["icon"];
+  const deanItem = (section: DeanSection, label: string, icon: HubIcon) => ({
+    id: "dean-" + section,
+    label,
+    icon,
+    onSelect: () => { setDeanSection(section); setActiveView("controller"); },
+  });
+  const facultyItem = (section: FacultySection, label: string, icon: HubIcon) => ({
+    id: "faculty-" + section,
+    label,
+    icon,
+    onSelect: () => { setFacultySection(section); setActiveView("fic"); },
+  });
+  const proposalItem = (view: "list" | "rough", label: string, icon: HubIcon) => ({
+    id: "proposal-" + view,
+    label,
+    icon,
+    onSelect: () => { setProposalView(view); setActiveView("builder"); },
+  });
+
+  const groups: HubGroup[] = [];
+  if (isDeanOrSuper || isKsacAdmin) {
+    groups.push(
+      { label: "Event operations", items: [deanItem("proposals", "Review queue", "review"), deanItem("rough_requests", "Rough requests", "request")] },
+      { label: "Office records", items: [
+        deanItem("budget_table", "Budget ledger", "budget"),
+        deanItem("society_files", "Society files", "files"),
+        deanItem("directory", "Department directory", "directory"),
+      ] },
+    );
+  }
+  if (isFic) {
+    groups.push(
+      { label: "Faculty workspace", items: [facultyItem("proposals", "Faculty review", "review"), facultyItem("rough_requests", "Rough requests", "request")] },
+      { label: "Society records", items: [facultyItem("budgets", "Budget ledger", "budget"), facultyItem("files", "Society files", "files")] },
+    );
+  }
+  if (isDeanOrSuper) {
+    const tools = [proposalItem("list", "Proposal builder", "write")];
+    if (isSuperAdmin) {
+      tools.push(facultyItem("proposals", "Faculty review", "review"));
+      tools.push({ id: "users", label: "Users and assignments", icon: "users", onSelect: () => setActiveView("users") });
+    }
+    groups.push({ label: "Workspace tools", items: tools });
+    if (isSuperAdmin && activeView === "fic") {
+      groups.push({ label: "Faculty records", items: [
+        facultyItem("rough_requests", "Faculty rough requests", "request"),
+        facultyItem("budgets", "Faculty budgets", "budget"),
+        facultyItem("files", "Faculty files", "files"),
+      ] });
+    }
+    if (activeView === "builder") {
+      groups.push({ label: "Proposal builder", items: [proposalItem("rough", "Draft from a rough request", "request")] });
+    }
+  }
+  if (!isDeanOrSuper && !isKsacAdmin && !isFic) {
+    groups.push({ label: "Society workspace", items: [
+      proposalItem("list", "My proposals", "write"),
+      proposalItem("rough", "Rough requests", "request"),
+    ] });
+  }
+
+  const activeSection =
+    activeView === "controller" ? "dean-" + deanSection
+    : activeView === "fic" ? "faculty-" + facultySection
+    : activeView === "users" ? "users"
+    : proposalView === "rough" ? "proposal-rough"
+    : "proposal-list";
+  const roleLabel = getUserDesignation(user);
+  const societyLabel = isFic ? user.assignedSocieties?.[0] || user.society : !isDeanOrSuper && !isKsacAdmin ? user.society || authorizedSocieties[0]?.society : null;
+  const workspaceLabel = societyLabel && societyLabel.toLowerCase() !== "general student body" ? societyLabel : "Office of the Dean, Student Affairs";
+
   return (
-    <div className="relative min-h-screen flex flex-col bg-zinc-50 text-zinc-900">
+    <div className="office-workflow flex min-h-screen flex-col">
       <Navbar user={user} onLogout={() => router.replace("/login")} />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-12 sm:pb-16 space-y-6 animate-entrance">
-        {/* Role Switcher for Dean & Superadmin */}
-        {isDeanOrSuper && (
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white p-2 rounded-2xl border border-zinc-200/80 shadow-xs">
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 text-xs w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={() => setActiveView("controller")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  activeView === "controller"
-                    ? "bg-white text-zinc-900 shadow-xs"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                Dean Controller &amp; Mailer
-              </button>
-              {isSuperAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setActiveView("fic")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                    activeView === "fic"
-                      ? "bg-white text-zinc-900 shadow-xs"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  FIC Review Console
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setActiveView("builder")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  activeView === "builder"
-                    ? "bg-white text-zinc-900 shadow-xs"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                Proposal Builder &amp; Edit Mode
-              </button>
-              {isSuperAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setActiveView("users")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                    activeView === "users"
-                      ? "bg-white text-zinc-900 shadow-xs"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  User &amp; FIC Management
-                </button>
-              )}
-            </div>
-            <span className="text-[11px] font-medium text-zinc-500 px-2 hidden lg:inline uppercase tracking-wider shrink-0">
-              {isSuperAdmin
-                ? "Superadmin • Full System Governance"
-                : "Dean KSAC • Executive Approval & Oversight"}
-            </span>
+      <main className="office-shell flex-1 space-y-4 py-4 sm:space-y-5 sm:py-7">
+        <OfficeMasthead className="office-dashboard-masthead office-hub-masthead rounded-xl" label={roleLabel} title="Office Hub">
+          <p>{workspaceLabel}</p>
+        </OfficeMasthead>
+        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,12.5rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
+          <HubNavigation active={activeSection} groups={groups} />
+          <div className="min-w-0">
+            {activeView === "fic" && (isFic || isSuperAdmin) ? (
+              <FICViewController user={user} section={facultySection} />
+            ) : activeView === "users" && isSuperAdmin ? (
+              <SuperadminUserManager />
+            ) : activeView === "controller" && (isDeanOrSuper || isKsacAdmin) ? (
+              <DeanEventController
+                user={user}
+                section={deanSection}
+                onSectionChange={setDeanSection}
+                readOnlyPlanMode={isKsacAdmin}
+                onEditProposal={isDeanOrSuper ? (proposal) => {
+                  setExternalEditProposal(proposal);
+                  setProposalView("builder");
+                  setActiveView("builder");
+                } : undefined}
+              />
+            ) : (
+              <StudentEventProposals
+                user={user}
+                view={proposalView}
+                onViewChange={setProposalView}
+                authorizedSocieties={authorizedSocieties}
+                initialProposalToEdit={externalEditProposal}
+                onClearExternalEdit={() => setExternalEditProposal(null)}
+              />
+            )}
           </div>
-        )}
-
-        {/* View switching based on strict 6-role RBAC */}
-        {isFic ? (
-          <FICViewController user={user} />
-        ) : isKsacAdmin ? (
-          <DeanEventController user={user} readOnlyPlanMode={true} />
-        ) : isSuperAdmin && activeView === "users" ? (
-          <SuperadminUserManager />
-        ) : isSuperAdmin && activeView === "fic" ? (
-          <FICViewController user={user} />
-        ) : isDeanOrSuper && activeView === "controller" ? (
-          <DeanEventController
-            user={user}
-            readOnlyPlanMode={false}
-            onEditProposal={(proposal) => {
-              setExternalEditProposal(proposal);
-              setActiveView("builder");
-            }}
-          />
-        ) : (
-          <StudentEventProposals
-            user={user}
-            authorizedSocieties={authorizedSocieties}
-            initialProposalToEdit={externalEditProposal}
-            onClearExternalEdit={() => setExternalEditProposal(null)}
-          />
-        )}
+        </div>
       </main>
     </div>
   );

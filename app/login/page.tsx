@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, Suspense } from "react";
+import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getClientDeviceFingerprint } from "@/lib/clientSecurity";
 import { sanitizeRedirectPath } from "@/lib/urlSecurity";
@@ -74,158 +75,48 @@ function LoginForm() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 md:p-10 relative overflow-hidden bg-zinc-50 text-zinc-900">
-      {/* Subtle architectural dot pattern */}
-      <div
-        className="absolute inset-0 opacity-[0.03] pointer-events-none"
-        style={{ backgroundImage: "radial-gradient(#09090b 1px, transparent 1px)", backgroundSize: "28px 28px" }}
-      />
-
-      <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8 lg:gap-12 items-center relative z-10">
-        {/* Left: Desktop Institutional Showcase (KSAC Gatepass 2-column structure) */}
-        <div className="hidden lg:block space-y-8 animate-entrance">
-          <div className="space-y-4">
-            <div className="flex items-center gap-2.5">
-              <span className="bg-zinc-900 text-white text-[11px] font-medium px-2.5 py-1 rounded-md uppercase tracking-wider">
-                KIIT University
-              </span>
-              <span className="text-xs font-medium text-zinc-500">
-                KSAC Office &amp; Sanctions
-              </span>
-            </div>
-
-            <h1 className="text-4xl xl:text-5xl font-semibold text-zinc-900 leading-[1.12] tracking-tight">
-              KSAC Digital <br />
-              Office &amp; Notesheets.
-            </h1>
-
-            <p className="text-base text-zinc-600 leading-relaxed max-w-md">
-              Role-based portal for KIIT students, society office bearers, Faculty In-Charge, KSAC faculty, Dean KSAC, and administration.
-            </p>
+    <main className="office-shell grid min-h-[calc(100dvh-var(--sat)-var(--sab))] place-items-center py-5 sm:py-10">
+      <div className="w-full max-w-5xl rounded-2xl border border-zinc-200 bg-white lg:grid lg:grid-cols-[1.05fr_1fr]">
+        <div className="flex min-w-0 flex-col rounded-t-2xl border-zinc-200 lg:rounded-r-none lg:rounded-l-2xl lg:border-r">
+          <div className="flex items-center gap-3 px-5 py-4 sm:px-8 lg:px-10">
+            <Image src="/logos/ksac-clean.png" width={50} height={36} alt="" className="rounded-sm" priority />
+            <span className="text-xl font-semibold tracking-tight text-[#123b29]">KSAC Office</span>
           </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-1 bg-white p-4 rounded-2xl border border-zinc-200/80 shadow-xs">
-              <p className="text-3xl font-semibold text-zinc-900 font-mono tabular-nums">31+</p>
-              <p className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
-                Active KSAC Societies
-              </p>
-            </div>
-            <div className="space-y-1 bg-white p-4 rounded-2xl border border-zinc-200/80 shadow-xs">
-              <p className="text-3xl font-semibold text-zinc-900 font-mono tabular-nums">100%</p>
-              <p className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
-                Digital Sanctions
-              </p>
+          <div className="office-masthead flex flex-1 items-center py-5 sm:py-8 lg:rounded-bl-2xl">
+            <div className="office-facets" aria-hidden="true"><span /><span /><span /><span /></div>
+            <div className="office-masthead-copy">
+              <p className="office-eyebrow">KIIT Student Activity Centre</p>
+              <p className="office-masthead-title lg:text-5xl">Student affairs<br />and events</p>
             </div>
           </div>
         </div>
 
-        {/* Right / Main: Clean Gatekeeper Card */}
-        <div className="bg-white p-6 sm:p-8 md:p-10 rounded-2xl sm:rounded-3xl border border-zinc-200/80 shadow-sm relative animate-entrance">
-          <div className="space-y-2 mb-6 sm:mb-8 text-center lg:text-left">
-            <div className="inline-flex lg:hidden items-center justify-center mb-1">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-700 bg-zinc-100 px-2.5 py-1 rounded-md border border-zinc-200/80">
-                KSAC Office Portal
-              </span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-semibold text-zinc-900 tracking-tight">
-              Access Portal
-            </h2>
-            <p className="text-zinc-500 text-xs sm:text-sm">
-              Sign in with your official KIIT college email ID.
-            </p>
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4 sm:space-y-5">
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center ml-0.5">
-                <label
-                  htmlFor="login-email"
-                  className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider"
-                >
-                  KIIT Campus Email
-                </label>
-                <span className="text-[10px] font-medium text-zinc-600 bg-zinc-100 border border-zinc-200/80 px-1.5 py-0.5 rounded font-mono">
-                  @kiit.ac.in
-                </span>
-              </div>
-              <input
-                id="login-email"
-                type="email"
-                autoComplete="email"
-                placeholder="rollno@kiit.ac.in"
-                className="w-full bg-zinc-50/80 border border-zinc-200 p-3.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-zinc-900/10 focus:border-zinc-900 focus:bg-white transition-colors font-normal text-zinc-900 placeholder:text-zinc-400 text-xs sm:text-sm"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="login-password"
-                className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider ml-0.5 block"
-              >
-                Password
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                className="w-full bg-zinc-50/80 border border-zinc-200 p-3.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-zinc-900/10 focus:border-zinc-900 focus:bg-white transition-colors font-normal text-zinc-900 placeholder:text-zinc-400 text-xs sm:text-sm"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-
-            {error && (
-              <div
-                role="alert"
-                className="p-3 sm:p-3.5 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-medium flex items-center gap-2"
-              >
-                <svg className="w-4 h-4 shrink-0 text-red-500" fill="currentColor" viewBox="0 0 20 20">
-                  <path
-                    fillRule="evenodd"
-                    d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-                <span>{error}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-zinc-900 text-white font-medium py-3.5 rounded-xl hover:bg-zinc-800 transition-colors active:scale-[0.99] disabled:opacity-50 flex items-center justify-center gap-2.5 tracking-wider uppercase text-xs touch-btn cursor-pointer"
-            >
-              {loading ? (
-                <div className="w-4 h-4 border-2 border-white/25 border-t-white rounded-full animate-spin" />
-              ) : (
-                <>
-                  <span>Authenticate with KIIT ID</span>
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                  </svg>
-                </>
-              )}
+        <div className="flex min-w-0 flex-col justify-center p-5 sm:p-8 lg:min-h-[30rem] lg:p-12">
+          <h1 className="text-3xl font-semibold tracking-tight">Sign in</h1>
+          <p className="mt-2 text-sm text-zinc-600">Use your official KIIT email address.</p>
+          <form onSubmit={handleLogin} className="mt-6 space-y-4" aria-busy={loading}>
+            <label className="block space-y-1.5 text-sm font-medium" htmlFor="login-email">
+              KIIT email
+              <input id="login-email" type="email" autoComplete="username" placeholder="rollno@kiit.ac.in" className="office-field mt-1.5 font-normal" value={email} onChange={(e) => setEmail(e.target.value)} required aria-describedby={error ? "login-error" : undefined} />
+            </label>
+            <label className="block space-y-1.5 text-sm font-medium" htmlFor="login-password">
+              Password
+              <input id="login-password" type="password" autoComplete="current-password" className="office-field mt-1.5 font-normal" value={password} onChange={(e) => setPassword(e.target.value)} required aria-describedby={error ? "login-error" : undefined} />
+            </label>
+            {error && <p id="login-error" role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+            <button type="submit" className="office-button office-button-primary min-h-11 w-full" disabled={loading}>
+              {loading ? "Signing in…" : "Sign in"}
             </button>
           </form>
-
-          <p className="mt-6 sm:mt-8 pt-5 border-t border-zinc-100 text-center text-[11px] font-medium text-zinc-400 uppercase tracking-wider">
-            KIIT Student Activity Centre &amp; Central Administration
-          </p>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-zinc-50" />}>
+    <Suspense fallback={<div className="min-h-screen" />}>
       <LoginForm />
     </Suspense>
   );

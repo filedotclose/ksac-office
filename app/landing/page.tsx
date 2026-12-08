@@ -4,6 +4,8 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { IUser } from "@/types/user";
 import Navbar from "@/components/Navbar";
+import OfficeMasthead from "@/components/OfficeMasthead";
+import OfficeDialog from "@/components/OfficeDialog";
 import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
 import {
   isAuthorizedForEventProposal,
@@ -83,10 +85,6 @@ function mapProposalToCalendarEvent(p: any): CalendarEvent {
 export default function LandingPage() {
   const router = useRouter();
 
-  // Digital Clock State (Asia/Kolkata IST)
-  const [clockTime, setClockTime] = useState<string>("");
-  const [clockDate, setClockDate] = useState<string>("");
-
   // User Session Check
   const [currentUser, setCurrentUser] = useState<IUser | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
@@ -98,35 +96,9 @@ export default function LandingPage() {
   const [calendarDate, setCalendarDate] = useState(() => new Date());
   const [selectedDayNumber, setSelectedDayNumber] = useState<number | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
-  const [activeTab, setActiveTab] = useState<"all" | "approved" | "previous">("all");
+  const [activeTab, setActiveTab] = useState<"all" | "approved" | "previous">("approved");
 
-  // IST Clock interval
-  useEffect(() => {
-    function updateClock() {
-      const now = new Date();
-      setClockTime(
-        now.toLocaleTimeString("en-IN", {
-          timeZone: "Asia/Kolkata",
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          hour12: true,
-        })
-      );
-      setClockDate(
-        now.toLocaleDateString("en-IN", {
-          timeZone: "Asia/Kolkata",
-          weekday: "short",
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-        })
-      );
-    }
-    updateClock();
-    const interval = setInterval(updateClock, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const [mobileView, setMobileView] = useState<"agenda" | "month">("agenda");
 
   const loadLiveProposals = useCallback(async () => {
     setLoadingEvents(true);
@@ -241,7 +213,7 @@ export default function LandingPage() {
 
   const displayedEvents = selectedDayNumber
     ? getEventsForDay(selectedDayNumber)
-    : filteredEventList;
+    : [...filteredEventList].sort((a, b) => activeTab === "previous" ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
 
   if (loadingUser && !currentUser) {
     return (
@@ -260,478 +232,114 @@ export default function LandingPage() {
   const canDraftProposal = isSocietyLeadUser(currentUser) || isDeanOrSuperAdmin(currentUser);
 
   return (
-    <div className="relative min-h-screen flex flex-col bg-zinc-50 text-zinc-900">
+    <div className="office-workflow flex min-h-screen flex-col">
       {currentUser && <Navbar user={currentUser} onLogout={handleLogout} />}
-
-      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-12 sm:pb-16 w-full space-y-12">
-        {/* Hero Overview */}
-        <section className="max-w-4xl space-y-5 animate-entrance">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md border border-zinc-200/80 bg-white text-zinc-700 text-[11px] font-medium uppercase tracking-wider">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-              <span>Office of the Dean, Student Affairs</span>
-              <span className="text-zinc-300">&bull;</span>
-              <span className="font-mono text-zinc-900">KSAC Portal</span>
+      <main className="office-shell flex-1 py-4 sm:py-7">
+        <OfficeMasthead label="Student affairs" title="Campus events" className="rounded-t-xl">
+          <p>Explore the KIIT student society calendar.</p>
+        </OfficeMasthead>
+        <section aria-label="Event schedule" className="rounded-b-xl border border-t-0 border-zinc-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2 sm:px-6">
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Event filter">
+              {([{ key: "approved", label: "Upcoming" }, { key: "previous", label: "Past" }, { key: "all", label: "All events" }] as const).map(({ key, label }) => (
+                <button key={key} type="button" className="office-tab" aria-pressed={activeTab === key && selectedDayNumber === null} onClick={() => { setActiveTab(key); setSelectedDayNumber(null); setMobileView("agenda"); }}>{label}</button>
+              ))}
             </div>
-
-            <div className="inline-flex items-center gap-2 bg-white border border-zinc-200/80 px-3 py-1 rounded-md shadow-xs">
-              <span className="text-xs font-mono tabular-nums font-medium text-zinc-900">
-                {clockTime || "--:--:--"}
-              </span>
-              <span className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">
-                IST
-              </span>
-              <span className="text-zinc-300">&bull;</span>
-              <span className="text-[11px] font-mono tabular-nums text-zinc-600">
-                {clockDate}
-              </span>
-            </div>
-          </div>
-
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-semibold text-zinc-900 tracking-tight leading-[1.1]">
-            Institutional Event Planning, Notesheets &amp; Sanctions.
-          </h1>
-
-          <p className="text-base sm:text-lg text-zinc-600 leading-relaxed max-w-2xl">
-            The unified workspace for KIIT student societies. Draft statutory A4 event proposals, coordinate 3-tier approvals from Student Lead to Faculty In-Charge and Dean KSAC, and track sanctioned campus activities.
-          </p>
-
-          <div className="pt-2 flex flex-wrap items-center gap-3">
-            {canDraftProposal && (
-              <button
-                type="button"
-                onClick={() => router.push("/dashboard")}
-                className="px-5 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs sm:text-sm transition-colors shadow-xs active:scale-[0.99] cursor-pointer touch-btn"
-              >
-                + Draft Event Proposal
-              </button>
-            )}
-            {canAccessOfficeHub ? (
-              <button
-                type="button"
-                onClick={() => router.push("/dashboard")}
-                className={
-                  canDraftProposal
-                    ? "px-5 py-3 rounded-xl border border-zinc-200/80 bg-white hover:bg-zinc-100 text-zinc-800 font-medium text-xs sm:text-sm transition-colors shadow-xs cursor-pointer touch-btn"
-                    : "px-5 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs sm:text-sm transition-colors shadow-xs active:scale-[0.99] cursor-pointer touch-btn"
-                }
-              >
-                Open Office Hub &rarr;
-              </button>
-            ) : (
-              <a
-                href="#event-calendar"
-                className="px-5 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs sm:text-sm transition-colors shadow-xs active:scale-[0.99] inline-flex items-center touch-btn"
-              >
-                Browse Upcoming Campus Events
-              </a>
-            )}
-          </div>
-
-          <div className="pt-4 grid grid-cols-3 max-w-lg border-t border-zinc-200/80 text-xs">
-            <div className="space-y-0.5">
-              <div className="text-lg sm:text-xl font-semibold text-zinc-900 font-mono tabular-nums">
-                31+
-              </div>
-              <div className="text-zinc-500 font-medium uppercase text-[11px] tracking-wider">
-                Active Societies
-              </div>
-            </div>
-            <div className="space-y-0.5 border-l border-zinc-200 pl-4">
-              <div className="text-lg sm:text-xl font-semibold text-zinc-900 font-mono tabular-nums">
-                3-Tier
-              </div>
-              <div className="text-zinc-500 font-medium uppercase text-[11px] tracking-wider">
-                Approval Pipeline
-              </div>
-            </div>
-            <div className="space-y-0.5 border-l border-zinc-200 pl-4">
-              <div className="text-lg sm:text-xl font-semibold text-zinc-900 font-mono tabular-nums">
-                100%
-              </div>
-              <div className="text-zinc-500 font-medium uppercase text-[11px] tracking-wider">
-                Digital Sanctions
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Event Schedule & Calendar Section */}
-        <section id="event-calendar" className="space-y-6 pt-6 border-t border-zinc-200/80">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900">
-                Event Schedule &amp; Calendar
-              </h2>
-              <p className="text-xs sm:text-sm text-zinc-500 mt-0.5">
-                Live Dean-sanctioned society events and campus schedule synchronized from KSAC records.
-              </p>
-            </div>
-
-            <div className="inline-flex items-center p-1 rounded-xl bg-white border border-zinc-200/80 text-xs shadow-xs">
-              <button
-                type="button"
-                onClick={() => setActiveTab("all")}
-                className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === "all"
-                    ? "bg-zinc-900 text-white"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                All Events
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("approved")}
-                className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === "approved"
-                    ? "bg-zinc-900 text-white"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                Approved Upcoming
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("previous")}
-                className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  activeTab === "previous"
-                    ? "bg-zinc-900 text-white"
-                    : "text-zinc-600 hover:text-zinc-900"
-                }`}
-              >
-                Past Events
-              </button>
+            <div className="flex gap-1 lg:hidden" role="group" aria-label="Calendar view">
+              <button type="button" className="office-tab" aria-pressed={mobileView === "agenda"} onClick={() => setMobileView("agenda")}>Agenda</button>
+              <button type="button" className="office-tab" aria-pressed={mobileView === "month"} onClick={() => setMobileView("month")}>Month</button>
             </div>
           </div>
 
           {eventsError && (
-            <div
-              role="alert"
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-red-50 border border-red-200 rounded-2xl p-4 text-xs text-red-800"
-            >
-              <span className="font-medium">{eventsError}</span>
-              <button
-                type="button"
-                onClick={loadLiveProposals}
-                className="px-3 py-1.5 rounded-lg bg-zinc-900 text-white font-medium hover:bg-zinc-800 transition-colors cursor-pointer self-start sm:self-auto"
-              >
-                Retry Sync
-              </button>
+            <div role="alert" className="m-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              <p>{eventsError}</p>
+              <button type="button" onClick={loadLiveProposals} className="office-button">Retry</button>
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Interactive Calendar Card */}
-            <div className="lg:col-span-7 bg-white border border-zinc-200/80 rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs">
-              <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
-                <h3 className="font-semibold text-sm sm:text-base text-zinc-900 font-mono tabular-nums">
-                  {monthNames[currentMonth]} {currentYear}
-                </h3>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handlePrevMonth}
-                    className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
-                  >
-                    &larr; Prev
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleToday}
-                    className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-800 text-xs font-medium transition-colors cursor-pointer"
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleNextMonth}
-                    className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 text-xs font-medium transition-colors cursor-pointer"
-                  >
-                    Next &rarr;
-                  </button>
+          <div className="grid min-w-0 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <section className={(mobileView === "month" ? "block " : "hidden ") + "min-w-0 bg-[#f7f8f4] p-3 sm:p-6 lg:block lg:border-r lg:border-zinc-200"} aria-label="Month calendar">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold tracking-tight">
+                  {monthNames[currentMonth]} <span className="font-mono tabular-nums">{currentYear}</span>
+                </h2>
+                <div className="flex flex-wrap gap-1">
+                  <button type="button" onClick={handlePrevMonth} className="office-button" aria-label="Previous month">←</button>
+                  <button type="button" onClick={handleToday} className="office-button">Today</button>
+                  <button type="button" onClick={handleNextMonth} className="office-button" aria-label="Next month">→</button>
                 </div>
               </div>
-
-              <div className="grid grid-cols-7 gap-1 text-center py-1 text-[11px] font-medium text-zinc-400 uppercase tracking-wider">
-                <div>Sun</div>
-                <div>Mon</div>
-                <div>Tue</div>
-                <div>Wed</div>
-                <div>Thu</div>
-                <div>Fri</div>
-                <div>Sat</div>
-              </div>
-
-              <div className="grid grid-cols-7 gap-1.5">
-                {Array.from({ length: firstDayIndex }).map((_, i) => (
-                  <div key={`empty-${i}`} className="h-14 sm:h-16 rounded-xl bg-zinc-50/60" />
-                ))}
-
-                {Array.from({ length: daysInMonth }).map((_, i) => {
-                  const day = i + 1;
+              <div className="grid grid-cols-7 gap-1 text-center sm:gap-1.5">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => <span key={day} className="pb-1 text-[11px] text-zinc-600">{day}</span>)}
+                {Array.from({ length: firstDayIndex }, (_, index) => <span key={"blank-" + index} aria-hidden="true" />)}
+                {Array.from({ length: daysInMonth }, (_, index) => {
+                  const day = index + 1;
                   const dayEvents = getEventsForDay(day);
-                  const hasApproved = dayEvents.some((e) => e.category === "approved");
-                  const hasOther = dayEvents.some((e) => e.category !== "approved");
-                  const isSelected = selectedDayNumber === day;
+                  const approved = dayEvents.some((event) => event.category === "approved");
+                  const selected = day === selectedDayNumber;
                   const isToday = isCurrentMonth && today.getDate() === day;
-
                   return (
                     <button
                       type="button"
-                      key={`day-${day}`}
-                      onClick={() => setSelectedDayNumber(day)}
-                      className={`h-14 sm:h-16 rounded-xl p-2 flex flex-col justify-between border transition-colors cursor-pointer text-left ${
-                        isSelected
-                          ? "bg-zinc-900 border-zinc-900 text-white"
-                          : isToday
-                          ? "bg-white border-zinc-900/50 text-zinc-900"
-                          : dayEvents.length > 0
-                          ? "bg-white hover:border-zinc-400 border-zinc-200"
-                          : "bg-zinc-50/70 border-zinc-100 text-zinc-400 hover:bg-zinc-100/70"
-                      }`}
+                      key={day}
+                      aria-label={monthNames[currentMonth] + " " + day + (dayEvents.length ? ", " + dayEvents.length + (dayEvents.length === 1 ? " event" : " events") : "")}
+                      aria-current={isToday ? "date" : undefined}
+                      aria-pressed={selected}
+                      onClick={() => { setSelectedDayNumber(day); setMobileView("agenda"); }}
+                      className={"relative min-h-10 min-w-0 cursor-pointer rounded-md border font-mono text-xs tabular-nums sm:min-h-12 " +
+                        (selected ? "border-[#95aa62] bg-[#dcec9d] font-semibold" : isToday ? "border-zinc-500 bg-white" : "border-zinc-200 bg-white hover:bg-zinc-100")}
                     >
-                      <span
-                        className={`text-xs font-medium font-mono tabular-nums ${
-                          isSelected
-                            ? "text-white"
-                            : isToday || dayEvents.length > 0
-                            ? "text-zinc-900"
-                            : "text-zinc-400"
-                        }`}
-                      >
-                        {day}
-                      </span>
-
-                      <div className="flex items-center gap-1">
-                        {hasApproved && (
-                          <span
-                            className={`w-2 h-2 rounded-full ${
-                              isSelected ? "bg-emerald-400" : "bg-emerald-600"
-                            }`}
-                            title="Approved Event"
-                          />
-                        )}
-                        {hasOther && (
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              isSelected ? "bg-zinc-400" : "bg-zinc-400"
-                            }`}
-                            title="Scheduled / Past Event"
-                          />
-                        )}
-                      </div>
+                      {day}
+                      {dayEvents.length > 0 && <span aria-hidden="true" className={"absolute bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full " + (approved ? "bg-emerald-700" : "bg-zinc-500")} />}
                     </button>
                   );
                 })}
               </div>
+            </section>
 
-              <div className="pt-3 border-t border-zinc-100 flex flex-wrap items-center gap-4 text-xs text-zinc-500 font-medium">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-600" />
-                  Dean Approved
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
-                  Other / Past Event
-                </span>
-                {selectedDayNumber && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDayNumber(null)}
-                    className="ml-auto text-xs text-zinc-900 font-medium hover:underline cursor-pointer"
-                  >
-                    Reset Date Filter
-                  </button>
-                )}
+            <section className={(mobileView === "agenda" ? "block " : "hidden ") + "min-w-0 p-3 sm:p-6 lg:block"} aria-label="Event agenda">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-zinc-200 pb-3">
+                <h2 className={"text-lg font-semibold tracking-tight " + (selectedDayNumber ? "font-mono tabular-nums" : "")}>
+                  {selectedDayNumber ? monthNames[currentMonth] + " " + selectedDayNumber : activeTab === "approved" ? "Upcoming events" : activeTab === "previous" ? "Past events" : "All events"}
+                </h2>
+                {selectedDayNumber && <button type="button" className="office-button" onClick={() => setSelectedDayNumber(null)}>Clear date</button>}
               </div>
-            </div>
-
-            {/* Event List Feed */}
-            <div className="lg:col-span-5 space-y-3">
-              <div className="flex items-center justify-between pb-1">
-                <h3 className="font-semibold text-sm text-zinc-900">
-                  {selectedDayNumber
-                    ? `Events on ${monthNames[currentMonth]} ${selectedDayNumber}, ${currentYear}`
-                    : activeTab === "approved"
-                    ? "Approved Upcoming Events"
-                    : activeTab === "previous"
-                    ? "Past Completed Events"
-                    : "Live Society Events"}
-                </h3>
-                <span className="text-xs text-zinc-500 font-mono tabular-nums font-medium">
-                  {loadingEvents ? "..." : `${displayedEvents.length} listed`}
-                </span>
-              </div>
-
               {loadingEvents ? (
-                <div className="space-y-2.5" aria-busy="true" aria-label="Loading events">
-                  {[1, 2, 3].map((idx) => (
-                    <div
-                      key={idx}
-                      className="bg-white border border-zinc-200/80 rounded-2xl p-4 space-y-2.5 animate-pulse"
-                    >
-                      <div className="h-3 w-1/3 bg-zinc-200 rounded" />
-                      <div className="h-4 w-3/4 bg-zinc-200 rounded" />
-                      <div className="h-3 w-1/2 bg-zinc-100 rounded" />
-                    </div>
-                  ))}
-                </div>
+                <p className="py-8 text-sm text-zinc-600" role="status">Loading events…</p>
               ) : displayedEvents.length === 0 ? (
-                <div className="bg-white border border-zinc-200/80 rounded-2xl p-8 text-center space-y-2 shadow-xs">
-                  <p className="text-sm font-medium text-zinc-800">
-                    No events found for this selection.
-                  </p>
-                  <p className="text-xs text-zinc-500">
-                    {selectedDayNumber
-                      ? "Try selecting another calendar date or resetting the date filter."
-                      : canDraftProposal
-                      ? "No sanctioned or active proposals match this filter yet. Initiate one from the Office Hub."
-                      : "Approved campus events will appear here once sanctioned by Dean KSAC."}
-                  </p>
-                  {selectedDayNumber && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDayNumber(null)}
-                      className="mt-2 px-3 py-1.5 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-xs font-medium text-zinc-800 cursor-pointer"
-                    >
-                      Show All Events
-                    </button>
-                  )}
+                <div className="py-8">
+                  <p className="font-medium">{selectedDayNumber ? "No events on this date." : "No events in this view."}</p>
+                  <p className="mt-1 text-sm text-zinc-600">{selectedDayNumber ? "Choose another date or clear the date filter." : canDraftProposal ? "Open the Office Hub to create a proposal." : "Campus events appear here once approved."}</p>
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <ul className="divide-y divide-zinc-200">
                   {displayedEvents.map((event) => (
-                    <button
-                      type="button"
-                      key={event.id}
-                      onClick={() => setSelectedEvent(event)}
-                      className="w-full text-left bg-white border border-zinc-200/80 rounded-2xl p-4 hover:border-zinc-400 transition-colors space-y-2 shadow-xs cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-mono tabular-nums text-zinc-500 font-medium">
-                          {event.date} &bull; {event.time}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-medium uppercase tracking-wider border ${
-                            event.category === "approved"
-                              ? "bg-emerald-50 text-emerald-800 border-emerald-200/80"
-                              : "bg-zinc-100 text-zinc-600 border-zinc-200/80"
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              event.category === "approved" ? "bg-emerald-600" : "bg-zinc-400"
-                            }`}
-                          />
-                          {event.statusLabel}
-                        </span>
-                      </div>
-
-                      <h4 className="font-semibold text-sm text-zinc-900 leading-snug">
-                        {event.name}
-                      </h4>
-
-                      <div className="text-xs text-zinc-500 space-y-1">
-                        <div>
-                          <span className="text-zinc-400">Organized by:</span>{" "}
-                          <span className="text-zinc-800 font-medium">{event.society}</span>
+                    <li key={event.id}>
+                      <button type="button" onClick={() => setSelectedEvent(event)} className="w-full cursor-pointer rounded-sm py-4 text-left hover:bg-zinc-50">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-mono text-xs tabular-nums text-zinc-600">{event.date} · {event.time}</p>
+                          <span className={event.category === "approved" ? "approved-badge" : "subtle-badge"}>{event.statusLabel}</span>
                         </div>
-                        <div className="flex items-center justify-between pt-1.5 border-t border-zinc-100">
-                          <span>
-                            {event.venue} &bull;{" "}
-                            <span className="uppercase text-[10px] font-medium text-zinc-700">
-                              {event.mode}
-                            </span>
-                          </span>
-                          {canAccessOfficeHub && event.budget ? (
-                            <span className="font-mono tabular-nums font-medium text-zinc-900">
-                              {event.budget}
-                            </span>
-                          ) : (
-                            <span className="text-[11px] font-medium text-zinc-600">
-                              View details &rarr;
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
+                        <h3 className="mt-2 text-xl font-semibold tracking-tight">{event.name}</h3>
+                        <p className="mt-1 text-sm text-zinc-600">{event.society} · {event.venue}</p>
+                        {canAccessOfficeHub && event.budget && <p className="mt-1 font-mono text-xs tabular-nums text-zinc-700">{event.budget}</p>}
+                      </button>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
-            </div>
-          </div>
-        </section>
-
-        {/* Institutional Capabilities Grid */}
-        <section className="space-y-4 pt-6 border-t border-zinc-200/80">
-          <div>
-            <h3 className="text-lg font-semibold tracking-tight text-zinc-900">
-              Institutional Capabilities
-            </h3>
-            <p className="text-xs sm:text-sm text-zinc-500">
-              Built for institutional integrity, audit transparency, and structured university approvals.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-zinc-200/80 rounded-2xl p-5 space-y-2 shadow-xs">
-              <span className="text-xs font-mono tabular-nums font-medium text-zinc-400">01</span>
-              <h4 className="font-semibold text-zinc-900 text-sm">Pre-Approvals</h4>
-              <p className="text-xs text-zinc-600 leading-relaxed">
-                Submit rough event concepts for early FIC &amp; Dean clearance before full notesheet drafting.
-              </p>
-            </div>
-
-            <div className="bg-white border border-zinc-200/80 rounded-2xl p-5 space-y-2 shadow-xs">
-              <span className="text-xs font-mono tabular-nums font-medium text-zinc-400">02</span>
-              <h4 className="font-semibold text-zinc-900 text-sm">3-Tier Hierarchy</h4>
-              <p className="text-xs text-zinc-600 leading-relaxed">
-                Society President / VP drafting &rarr; FIC &amp; KSAC Faculty review &rarr; Dean KSAC sanction.
-              </p>
-            </div>
-
-            <div className="bg-white border border-zinc-200/80 rounded-2xl p-5 space-y-2 shadow-xs">
-              <span className="text-xs font-mono tabular-nums font-medium text-zinc-400">03</span>
-              <h4 className="font-semibold text-zinc-900 text-sm">Security &amp; Protocol</h4>
-              <p className="text-xs text-zinc-600 leading-relaxed">
-                Campus security guards, shawls, brass diya lamps, and VIP kit requisitions with department dispatch.
-              </p>
-            </div>
-
-            <div className="bg-white border border-zinc-200/80 rounded-2xl p-5 space-y-2 shadow-xs">
-              <span className="text-xs font-mono tabular-nums font-medium text-zinc-400">04</span>
-              <h4 className="font-semibold text-zinc-900 text-sm">A4 Formal Proposals</h4>
-              <p className="text-xs text-zinc-600 leading-relaxed">
-                Export statutory notesheets with letterhead seals, itemized budgets, and verified signatory blocks.
-              </p>
-            </div>
+            </section>
           </div>
         </section>
       </main>
-
-      <footer className="border-t border-zinc-200/80 bg-white py-8 text-center text-xs text-zinc-500">
-        <div className="max-w-7xl mx-auto px-4 space-y-1">
-          <p className="font-medium text-zinc-700">
-            KIIT Student Activity Centre (KSAC) &bull; Kalinga Institute of Industrial Technology (KIIT)
-          </p>
-          <p className="text-[11px] text-zinc-400">
-            Deemed to be University, Bhubaneswar, Odisha, India &bull; Official Institutional Operations
-          </p>
-        </div>
-      </footer>
+      <footer className="office-shell py-5 text-sm text-zinc-600">KIIT Student Activity Centre</footer>
 
       {/* Public Event Details Modal (Accessible to Normal Students & All Users) */}
       {selectedEvent && (
-        <div
-          className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="event-modal-title"
-        >
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-5 border border-zinc-200/80 shadow-lg max-h-[88vh] overflow-y-auto">
+        <OfficeDialog labelledBy="event-modal-title" onDismiss={() => setSelectedEvent(null)}>
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-zinc-100">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 text-zinc-700 border border-zinc-200/80">
                     {selectedEvent.society}
@@ -813,8 +421,7 @@ export default function LandingPage() {
                 </div>
               </div>
             )}
-          </div>
-        </div>
+        </OfficeDialog>
       )}
     </div>
   );

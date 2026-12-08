@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import OfficeDialog from "@/components/OfficeDialog";
 import { IUser } from "@/types/user";
 import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
 import {
@@ -11,12 +12,18 @@ import {
 import EventProposalDocument from "./EventProposalDocument";
 import SignedSoftcopyViewer from "./SignedSoftcopyViewer";
 
+export type FacultySection = "proposals" | "rough_requests" | "budgets" | "files";
+
 interface FICViewControllerProps {
   user: IUser;
+  section: FacultySection;
 }
 
-export default function FICViewController({ user }: FICViewControllerProps) {
-  const [activeTab, setActiveTab] = useState<"proposals" | "rough_requests" | "budgets" | "files">("proposals");
+export default function FICViewController({ user, section: activeTab }: FICViewControllerProps) {
+  const returnControl = useRef<HTMLElement | null>(null);
+  const returnScroll = useRef(0);
+  const proposalTitle = useRef<HTMLHeadingElement | null>(null);
+  const [decision, setDecision] = useState<"APPROVE" | "REJECT" | null>(null);
   const [proposals, setProposals] = useState<any[]>([]);
   const [roughRequests, setRoughRequests] = useState<any[]>([]);
   const [budgets, setBudgets] = useState<any[]>([]);
@@ -103,7 +110,9 @@ export default function FICViewController({ user }: FICViewControllerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const openProposalModal = (prop: any) => {
+  const openProposal = (prop: any) => {
+    returnControl.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    returnScroll.current = window.scrollY;
     setSelectedProposal(prop);
     setPreviewDocument(false);
     setShowMinorEdits(false);
@@ -119,6 +128,15 @@ export default function FICViewController({ user }: FICViewControllerProps) {
         ? prop.budgetItems.map((b: any) => ({ ...b }))
         : [],
     });
+    requestAnimationFrame(() => proposalTitle.current?.focus());
+  };
+
+  const closeProposal = () => {
+    setSelectedProposal(null);
+    requestAnimationFrame(() => {
+      returnControl.current?.focus({ preventScroll: true });
+      window.scrollTo({ top: returnScroll.current, behavior: "instant" });
+    });
   };
 
   // Handle FIC stage action & minor corrections on proposals (Student -> FIC -> Dean)
@@ -126,6 +144,11 @@ export default function FICViewController({ user }: FICViewControllerProps) {
     action: "APPROVE" | "REQUEST_REVISION" | "REJECT" | "SAVE_MINOR_EDITS"
   ) => {
     if (!selectedProposal?._id) return;
+    if (action === "REQUEST_REVISION" && !ficRemarks.trim()) {
+      showToast("error", "Enter the changes the society lead needs to make.");
+      document.getElementById("fic-remarks")?.focus();
+      return;
+    }
     setActionLoading(true);
 
     try {
@@ -162,7 +185,7 @@ export default function FICViewController({ user }: FICViewControllerProps) {
           setSelectedProposal(res.data.proposal);
           setShowMinorEdits(false);
         } else {
-          setSelectedProposal(null);
+          closeProposal();
           setFicRemarks("");
         }
         loadData();
@@ -253,7 +276,7 @@ export default function FICViewController({ user }: FICViewControllerProps) {
   const archivedFicProposals = proposals.filter((p) => Boolean(p.isArchived));
   const displayedFicProposals = showArchivedProposals ? archivedFicProposals : activeFicProposals;
   const pendingFicCount = activeFicProposals.filter((p) => p.status === "PENDING_FIC").length;
-  const pendingRoughCount = roughRequests.filter((r) => r.status === "WAITING").length;
+  const featuredProposal = displayedFicProposals.find((proposal) => ["PENDING_FIC", "SUBMITTED"].includes(proposal.status)) ?? displayedFicProposals[0];
 
   return (
     <div className="space-y-6">
@@ -274,103 +297,13 @@ export default function FICViewController({ user }: FICViewControllerProps) {
         </div>
       )}
 
-      {/* Header Banner + Unified Navigation Tabs */}
-      <div className="bg-white rounded-2xl p-6 sm:p-8 border border-zinc-200/80 shadow-[0_1px_3px_0_rgba(0,0,0,0.02)] space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-zinc-100 border border-zinc-200/80 text-zinc-700 text-[11px] font-medium uppercase tracking-wider mb-2">
-              Faculty In-Charge (FIC) Portal &bull; {user.assignedSocieties?.[0] || user.society || "Assigned Society"}
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-semibold text-zinc-900 tracking-tight">
-              {user.role === "ksac"
-                ? "KSAC Faculty Oversight & Review Console"
-                : "Society Mentor & Approval Controller"}
-            </h1>
-            <p className="text-sm text-zinc-500 mt-1 max-w-2xl leading-relaxed">
-              Welcome, <strong className="font-medium text-zinc-900">{user.name}</strong>. Manage the first-stage approval pipeline:
-              review preliminary rough requests, endorse comprehensive event proposals before Dean KSAC sanction, and inspect society budgets.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <div className="bg-zinc-50 border border-zinc-200/80 rounded-xl px-4 py-3 text-center min-w-[120px]">
-              <span className="block text-2xl font-semibold font-mono tabular-nums text-zinc-900">{pendingFicCount}</span>
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Pending Proposals</span>
-            </div>
-            <div className="bg-zinc-50 border border-zinc-200/80 rounded-xl px-4 py-3 text-center min-w-[120px]">
-              <span className="block text-2xl font-semibold font-mono tabular-nums text-zinc-900">{pendingRoughCount}</span>
-              <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Rough Requests</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Navigation Tabs (Minimalist Segmented Control) */}
-        <div className="inline-flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-xl border border-zinc-200/70">
-          <button
-            onClick={() => setActiveTab("proposals")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === "proposals"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <span>Proposals for Review</span>
-            {pendingFicCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md bg-zinc-900 text-white font-mono tabular-nums text-[10px]">
-                {pendingFicCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab("rough_requests")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === "rough_requests"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <span>Rough Pre-Requests</span>
-            {pendingRoughCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md bg-zinc-900 text-white font-mono tabular-nums text-[10px]">
-                {pendingRoughCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab("budgets")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === "budgets"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            Backend Budget Records
-          </button>
-
-          <button
-            onClick={() => setActiveTab("files")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-              activeTab === "files"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            Society File Vault
-          </button>
-        </div>
-      </div>
-
-      {/* TAB 1: PROPOSALS REVIEW */}
       {activeTab === "proposals" && (
-        <div className="bg-white rounded-2xl border border-zinc-200/80 p-6 shadow-[0_1px_3px_0_rgba(0,0,0,0.02)] space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-100">
-            <div>
-              <h2 className="text-lg font-semibold tracking-tight text-zinc-900">Event Proposals Queue</h2>
-              <p className="text-xs text-zinc-500 mt-0.5">Student submissions requiring Faculty In-Charge verification before Dean KSAC.</p>
-            </div>
-            <div className="flex items-center gap-2">
+        <div className="grid min-w-0 items-start rounded-xl border border-zinc-200 bg-white lg:grid-cols-[minmax(14rem,0.8fr)_minmax(0,2fr)]">
+          <section className={(selectedProposal ? "hidden lg:block " : "") + "min-w-0 bg-[#f7f8f4] p-3 sm:p-4 lg:border-r lg:border-zinc-200"} aria-label="Faculty review queue">
+            <header className="space-y-2 border-b border-zinc-200 pb-3">
+              <div><h2 className="text-lg font-semibold tracking-tight">Review queue</h2><p className="text-sm text-zinc-600">{user.assignedSocieties?.[0] || user.society}</p></div>
+              <span className="font-mono text-xs tabular-nums text-zinc-600">{pendingFicCount} awaiting review</span>
+            <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 p-1 border border-zinc-200/70 text-xs">
                 <button
                   type="button"
@@ -393,65 +326,385 @@ export default function FICViewController({ user }: FICViewControllerProps) {
               </div>
               <button
                 onClick={loadData}
-                className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer shrink-0"
+                className="office-button"
               >
                 Refresh
               </button>
             </div>
-          </div>
-
-          {loading ? (
-            <div className="py-12 text-center text-zinc-400 font-medium text-xs">Loading proposals...</div>
-          ) : displayedFicProposals.length === 0 ? (
-            <div className="py-12 text-center text-zinc-400 font-medium text-xs">
-              {showArchivedProposals ? "No archived proposals." : "No active proposals pending review."}
-            </div>
-          ) : (
-            <div className="divide-y divide-zinc-100">
-              {displayedFicProposals.map((prop) => (
-                <div
-                  key={prop._id}
-                  className="py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-zinc-50/70 px-3 rounded-xl transition-colors"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-zinc-900 text-sm sm:text-base tracking-tight">{prop.eventName}</span>
-                      {getStatusBadge(prop.status)}
-                      {prop.approvalTrack === "EXPEDITED" && (
-                        <span className="px-2 py-0.5 rounded-md bg-zinc-900 text-white text-[10px] font-medium uppercase tracking-wider">
-                          Expedited Executive Clearance
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-zinc-500 flex flex-wrap items-center gap-2.5">
-                      <span><span className="text-zinc-400">Society:</span> <span className="text-zinc-700 font-medium">{prop.society}</span></span>
-                      <span className="text-zinc-300">&bull;</span>
-                      <span><span className="text-zinc-400">Dates:</span> <span className="font-mono tabular-nums text-zinc-700">{prop.dateDisplay || prop.startDate}</span></span>
-                      <span className="text-zinc-300">&bull;</span>
-                      <span><span className="text-zinc-400">Venue:</span> <span className="text-zinc-700">{prop.venueCampus}</span></span>
-                      <span className="text-zinc-300">&bull;</span>
-                      <span><span className="text-zinc-400">Budget:</span> <span className="font-mono tabular-nums font-medium text-zinc-900">Rs. {formatIndianCurrency(prop.budgetTotal || 0)}/-</span></span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openProposalModal(prop)}
-                      className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition-colors cursor-pointer"
-                    >
-                      {prop.status === "PENDING_FIC" || prop.status === "SUBMITTED"
-                        ? "Review & Action"
-                        : isDocumentApprovedForPrint(prop.status)
-                        ? "View & Download"
-                        : "View Updates"}
+          </header>
+            {loading && displayedFicProposals.length === 0 ? (
+              <p className="py-4 text-sm text-zinc-600" role="status">Loading proposals…</p>
+            ) : displayedFicProposals.length === 0 ? (
+              <p className="py-4 text-sm text-zinc-600">{showArchivedProposals ? "No archived proposals." : "No active proposals."}</p>
+            ) : (
+              <ul className="divide-y divide-zinc-200">
+                {displayedFicProposals.map((proposal) => (
+                  <li key={proposal._id}>
+                    <button type="button" onClick={() => openProposal(proposal)} aria-current={selectedProposal?._id === proposal._id ? "true" : undefined} className={"block w-full cursor-pointer rounded-md border p-2.5 text-left " + (selectedProposal?._id === proposal._id ? "border-[#dce5d4] border-l-[#89af4b] bg-white" : "border-transparent hover:bg-white")}>
+                      <span className="block font-semibold tracking-tight">{proposal.eventName}</span>
+                      <span className="mb-1 block font-mono text-xs tabular-nums text-zinc-600">{proposal.dateDisplay || proposal.startDate}</span>
+                      {getStatusBadge(proposal.status)}
                     </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          {selectedProposal ? (
+            <section className="min-w-0 space-y-4 p-3 sm:p-5" aria-label="Proposal review">
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-zinc-100">
+              <div className="min-w-0">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                  Faculty In-Charge Evaluation
+                </span>
+                <h2 ref={proposalTitle} tabIndex={-1} className="mt-0.5 text-2xl font-semibold tracking-tight">{selectedProposal.eventName}</h2>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Society: <strong className="font-medium text-zinc-800">{selectedProposal.society}</strong> &bull; Lead: {selectedProposal.studentName} ({selectedProposal.position})
+                </p>
+              </div>
+              <button
+                onClick={closeProposal}
+                className="px-2.5 py-1 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 transition-colors cursor-pointer shrink-0"
+              >
+                ← Queue
+              </button>
+            </div>
+
+            {/* Document Preview & Minor Corrections Toolbar */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewDocument((prev) => !prev);
+                  setShowMinorEdits(false);
+                }}
+                className="px-3.5 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
+              >
+                {previewDocument ? "Hide Document Preview" : "View Official A4 Document Preview"}
+              </button>
+
+              {selectedProposal.signedSoftcopy?.dataUrl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewFile({
+                      ...selectedProposal.signedSoftcopy,
+                      fileType: "SIGNED_COPY",
+                      society: selectedProposal.society,
+                      eventName: selectedProposal.eventName,
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
+                >
+                  View Signed Hardcopy Scan
+                </button>
+              )}
+
+              {(selectedProposal.status === "PENDING_FIC" || selectedProposal.status === "SUBMITTED") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMinorEdits((prev) => !prev);
+                    setPreviewDocument(false);
+                  }}
+                  className={`px-3.5 py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                    showMinorEdits
+                      ? "bg-zinc-900 text-white border-zinc-900"
+                      : "border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800"
+                  }`}
+                >
+                  {showMinorEdits ? "Close Minor Edits" : "Make Minor Corrections (Typos / Budget)"}
+                </button>
+              )}
+
+              {!isDocumentApprovedForPrint(selectedProposal.status) && (
+                <span className="text-[11px] font-medium text-zinc-500 ml-auto">
+                  Download / Print unlocks upon Dean KSAC approval
+                </span>
+              )}
+            </div>
+
+            {previewDocument ? (
+              <div className="border border-zinc-200 rounded-xl p-4 bg-zinc-50">
+                <EventProposalDocument
+                  proposal={selectedProposal}
+                  canPrint={isDocumentApprovedForPrint(selectedProposal.status)}
+                />
+              </div>
+            ) : showMinorEdits && minorEdits ? (
+              <div className="border border-zinc-200 rounded-xl p-5 bg-zinc-50/70 space-y-4 text-xs">
+                <div className="flex items-center justify-between border-b border-zinc-200 pb-2.5">
+                  <span className="font-semibold text-zinc-900">
+                    FIC Minor Corrections (Spelling, Details &amp; Budget)
+                  </span>
+                  <span className="font-mono tabular-nums text-[11px] text-zinc-600">
+                    Recalculated Total: Rs.{" "}
+                    {formatIndianCurrency(
+                      minorEdits.budgetItems.reduce((s, b) => s + (Number(b.totalCost) || 0), 0)
+                    )}
+                    /-
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Event Name</label>
+                    <input
+                      type="text"
+                      value={minorEdits.eventName}
+                      onChange={(e) => setMinorEdits({ ...minorEdits, eventName: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Tagline</label>
+                    <input
+                      type="text"
+                      value={minorEdits.tagline}
+                      onChange={(e) => setMinorEdits({ ...minorEdits, tagline: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Venue / Campus</label>
+                    <input
+                      type="text"
+                      value={minorEdits.venueCampus}
+                      onChange={(e) => setMinorEdits({ ...minorEdits, venueCampus: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Dates Display</label>
+                    <input
+                      type="text"
+                      value={minorEdits.dateDisplay}
+                      onChange={(e) => setMinorEdits({ ...minorEdits, dateDisplay: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
+                    />
                   </div>
                 </div>
-              ))}
-            </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-600 mb-1">Background Narrative</label>
+                  <textarea
+                    rows={3}
+                    value={minorEdits.background}
+                    onChange={(e) => setMinorEdits({ ...minorEdits, background: e.target.value })}
+                    className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-medium text-zinc-600">Budget Line Items</label>
+                    <span className="text-[11px] text-zinc-500">
+                      {numberToIndianRupeeWords(
+                        minorEdits.budgetItems.reduce((s, b) => s + (Number(b.totalCost) || 0), 0)
+                      )}
+                    </span>
+                  </div>
+                  {minorEdits.budgetItems.map((item, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        value={item.particulars}
+                        onChange={(e) => {
+                          const next = [...minorEdits.budgetItems];
+                          next[idx] = { ...next[idx], particulars: e.target.value };
+                          setMinorEdits({ ...minorEdits, budgetItems: next });
+                        }}
+                        className="col-span-6 rounded-lg border border-zinc-200 bg-white p-2 text-zinc-900"
+                        placeholder="Particulars"
+                      />
+                      <input
+                        type="text"
+                        value={item.quantity}
+                        onChange={(e) => {
+                          const next = [...minorEdits.budgetItems];
+                          next[idx] = { ...next[idx], quantity: e.target.value };
+                          setMinorEdits({ ...minorEdits, budgetItems: next });
+                        }}
+                        className="col-span-2 rounded-lg border border-zinc-200 bg-white p-2 text-zinc-900"
+                        placeholder="Qty"
+                      />
+                      <input
+                        type="number"
+                        value={item.totalCost}
+                        onChange={(e) => {
+                          const next = [...minorEdits.budgetItems];
+                          next[idx] = { ...next[idx], totalCost: Number(e.target.value) || 0 };
+                          setMinorEdits({ ...minorEdits, budgetItems: next });
+                        }}
+                        className="col-span-4 rounded-lg border border-zinc-200 bg-white p-2 font-mono tabular-nums text-zinc-900"
+                        placeholder="Total (INR)"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => handleFicProposalAction("SAVE_MINOR_EDITS")}
+                    className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition-colors cursor-pointer"
+                  >
+                    Save Corrections
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-1">
+                    <span className="block text-[11px] text-zinc-400 font-medium uppercase tracking-wider">Dates &amp; Mode</span>
+                    <div className="font-medium font-mono tabular-nums text-zinc-900">{selectedProposal.dateDisplay || selectedProposal.startDate} ({selectedProposal.eventMode})</div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-1">
+                    <span className="block text-[11px] text-zinc-400 font-medium uppercase tracking-wider">Sanctioned Budget</span>
+                    <div className="text-zinc-900 font-mono tabular-nums font-semibold text-sm">Rs. {formatIndianCurrency(selectedProposal.budgetTotal || 0)}/-</div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-1">
+                    <span className="block text-[11px] text-zinc-400 font-medium uppercase tracking-wider">Current Status</span>
+                    <div>{getStatusBadge(selectedProposal.status)}</div>
+                  </div>
+                </div>
+
+                {/* Security Requisition overview */}
+                {Array.isArray(selectedProposal.securityRequirements) && selectedProposal.securityRequirements.length > 0 && (
+                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
+                    <strong className="font-medium text-zinc-900 block mb-1.5">Campus Security Requisition ({selectedProposal.securityRequirements.length} items)</strong>
+                    <ul className="list-disc pl-4 space-y-1 text-zinc-600">
+                      {selectedProposal.securityRequirements.map((s: any, idx: number) => (
+                        <li key={idx}>
+                          {s.securityType} &mdash; <span className="font-mono tabular-nums">{s.quantity}</span> personnel at {s.campus} ({s.timings})
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Felicitation Requisition overview */}
+                {Array.isArray(selectedProposal.felicitationRequirements) && selectedProposal.felicitationRequirements.length > 0 && (
+                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
+                    <strong className="font-medium text-zinc-900 block mb-1.5">Dignitary Felicitation Materials ({selectedProposal.felicitationRequirements.length} items)</strong>
+                    <ul className="list-disc pl-4 space-y-1 text-zinc-600">
+                      {selectedProposal.felicitationRequirements.map((f: any, idx: number) => (
+                        <li key={idx}>
+                          {f.item} (Qty: <span className="font-mono tabular-nums">{f.quantity}</span>) for {f.recipientDignitary}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Sponsors & MoU overview */}
+                {Array.isArray(selectedProposal.sponsors) && selectedProposal.sponsors.length > 0 && (
+                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
+                    <strong className="font-medium text-zinc-900 block mb-1.5">Sponsors &amp; MoU Attachments ({selectedProposal.sponsors.length} sponsors)</strong>
+                    <ul className="list-disc pl-4 space-y-1 text-zinc-600">
+                      {selectedProposal.sponsors.map((sp: any, idx: number) => (
+                        <li key={idx}>
+                          {sp.name} ({sp.tier}) &mdash; <span className="font-mono tabular-nums">Rs. {formatIndianCurrency(sp.contributionAmount || 0)}/-</span> {sp.mouFileName ? `[MoU: ${sp.mouFileName}]` : "[No MoU]"}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* FIC Action & Remarks or Read-Only Post-FIC Updates */}
+            {selectedProposal.status === "PENDING_FIC" || selectedProposal.status === "SUBMITTED" ? (
+              <div className="space-y-3 pt-4 border-t border-zinc-100">
+                <label htmlFor="fic-remarks" className="block text-sm font-medium">
+                  Faculty In-Charge Evaluation Remarks (Endorsement Note / Feedback)
+                </label>
+                <textarea id="fic-remarks"
+                  value={ficRemarks}
+                  onChange={(e) => setFicRemarks(e.target.value)}
+                  placeholder="e.g. Recommended and endorsed for Dean KSAC approval. Budget and security requirements are verified."
+                  className="w-full text-xs p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900 focus:border-zinc-900 focus:bg-white transition-all"
+                  rows={3}
+                />
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => setDecision("REJECT")}
+                    className="px-4 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-red-50 text-red-600 font-medium text-xs transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    Reject Proposal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => handleFicProposalAction("REQUEST_REVISION")}
+                    className="px-4 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium text-xs transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    Request Revisions
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => setDecision("APPROVE")}
+                    className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    Approve &amp; Forward to Dean KSAC
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200/80 text-xs space-y-1.5">
+                <div className="font-semibold text-zinc-900">
+                  Stage Update ({selectedProposal.status?.replace(/_/g, " ")})
+                </div>
+                {selectedProposal.deanNote && (
+                  <p className="text-zinc-700">
+                    <strong>Dean Remarks:</strong> {selectedProposal.deanNote}
+                  </p>
+                )}
+                {selectedProposal.lastModifiedBy?.name && (
+                  <p className="text-zinc-500">
+                    Last modified by {selectedProposal.lastModifiedBy.name} ({selectedProposal.lastModifiedBy.role})
+                  </p>
+                )}
+                <p className="text-zinc-500">
+                  {isDocumentApprovedForPrint(selectedProposal.status)
+                    ? "Plan is officially sanctioned. You can print or download the A4 document from the Document Preview above."
+                    : "Plan has progressed beyond FIC review. Further modifications are restricted to Dean KSAC."}
+                </p>
+              </div>
+            )}
+            </section>
+          ) : featuredProposal ? (
+            <section className="hidden min-w-0 p-5 lg:block" aria-label="Featured faculty proposal">
+              {getStatusBadge(featuredProposal.status)}
+              <h2 className="mt-3 text-2xl font-semibold tracking-tight">{featuredProposal.eventName}</h2>
+              <p className="mt-1 text-sm text-zinc-600">{featuredProposal.society}</p>
+              <dl className="my-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-3 border-y border-zinc-200 py-3">
+                <div><dt className="text-xs text-zinc-600">Event date</dt><dd className="mt-1 font-mono text-sm tabular-nums">{featuredProposal.dateDisplay || featuredProposal.startDate || "Pending"}</dd></div>
+                <div><dt className="text-xs text-zinc-600">Venue</dt><dd className="mt-1 text-sm">{featuredProposal.venueCampus || "Pending"}</dd></div>
+                <div><dt className="text-xs text-zinc-600">Proposed budget</dt><dd className="mt-1 font-mono text-sm tabular-nums">₹{formatIndianCurrency(featuredProposal.budgetTotal || 0)}</dd></div>
+              </dl>
+              <button type="button" className="office-button office-button-primary" onClick={() => openProposal(featuredProposal)}>Open proposal <span aria-hidden="true">→</span></button>
+            </section>
+          ) : (
+            <p className="hidden p-6 text-sm text-zinc-600 lg:block">Proposals will appear here when available.</p>
           )}
         </div>
+      )}
+      {decision && selectedProposal && (
+        <OfficeDialog labelledBy="faculty-decision-title" onDismiss={() => setDecision(null)}>
+          <h2 id="faculty-decision-title" className="text-xl font-semibold tracking-tight">{decision === "APPROVE" ? "Endorse and forward?" : "Reject proposal?"}</h2>
+          <p className="mt-2 text-sm text-zinc-600">{selectedProposal.eventName}</p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" className="office-button" onClick={() => setDecision(null)}>Cancel</button>
+            <button type="button" className="office-button office-button-primary" disabled={actionLoading} onClick={() => { setDecision(null); void handleFicProposalAction(decision); }}>{decision === "APPROVE" ? "Forward to Dean" : "Reject"}</button>
+          </div>
+        </OfficeDialog>
       )}
 
       {/* TAB 2: ROUGH EVENT REQUESTS */}
@@ -772,9 +1025,13 @@ export default function FICViewController({ user }: FICViewControllerProps) {
             </div>
           )}
 
+
+        </div>
+      )}
+
           {previewFile && previewFile.dataUrl && (
-            <div className="fixed inset-0 z-[70] bg-zinc-950/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-              <div className="bg-white rounded-2xl max-w-4xl w-full p-5 sm:p-6 shadow-lg border border-zinc-200/80">
+            <OfficeDialog labelledBy="faculty-file-title" onDismiss={() => setPreviewFile(null)}>
+                <h2 id="faculty-file-title" className="sr-only">Signed file preview</h2>
                 <SignedSoftcopyViewer
                   dataUrl={previewFile.dataUrl}
                   fileName={previewFile.fileName}
@@ -784,345 +1041,8 @@ export default function FICViewController({ user }: FICViewControllerProps) {
                   heightClass="h-[580px]"
                   onClose={() => setPreviewFile(null)}
                 />
-              </div>
-            </div>
+              </OfficeDialog>
           )}
-        </div>
-      )}
-
-      {/* PROPOSAL ACTION MODAL */}
-      {selectedProposal && (
-        <div className="fixed inset-0 z-[70] bg-zinc-950/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-4xl w-full p-5 sm:p-8 space-y-6 max-h-[88vh] overflow-y-auto shadow-lg border border-zinc-200/80">
-            <div className="flex items-start justify-between gap-3 pb-4 border-b border-zinc-100">
-              <div className="min-w-0">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                  Faculty In-Charge Evaluation
-                </span>
-                <h3 className="text-xl font-semibold text-zinc-900 tracking-tight mt-0.5">{selectedProposal.eventName}</h3>
-                <p className="text-xs text-zinc-500 mt-1">
-                  Society: <strong className="font-medium text-zinc-800">{selectedProposal.society}</strong> &bull; Lead: {selectedProposal.studentName} ({selectedProposal.position})
-                </p>
-              </div>
-              <button
-                onClick={() => setSelectedProposal(null)}
-                className="px-2.5 py-1 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 transition-colors cursor-pointer shrink-0"
-              >
-                Close
-              </button>
-            </div>
-
-            {/* Document Preview & Minor Corrections Toolbar */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewDocument((prev) => !prev);
-                  setShowMinorEdits(false);
-                }}
-                className="px-3.5 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
-              >
-                {previewDocument ? "Hide Document Preview" : "View Official A4 Document Preview"}
-              </button>
-
-              {selectedProposal.signedSoftcopy?.dataUrl && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPreviewFile({
-                      ...selectedProposal.signedSoftcopy,
-                      fileType: "SIGNED_COPY",
-                      society: selectedProposal.society,
-                      eventName: selectedProposal.eventName,
-                    })
-                  }
-                  className="px-3.5 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
-                >
-                  View Signed Hardcopy Scan
-                </button>
-              )}
-
-              {(selectedProposal.status === "PENDING_FIC" || selectedProposal.status === "SUBMITTED") && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMinorEdits((prev) => !prev);
-                    setPreviewDocument(false);
-                  }}
-                  className={`px-3.5 py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                    showMinorEdits
-                      ? "bg-zinc-900 text-white border-zinc-900"
-                      : "border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800"
-                  }`}
-                >
-                  {showMinorEdits ? "Close Minor Edits" : "Make Minor Corrections (Typos / Budget)"}
-                </button>
-              )}
-
-              {!isDocumentApprovedForPrint(selectedProposal.status) && (
-                <span className="text-[11px] font-medium text-zinc-500 ml-auto">
-                  Download / Print unlocks upon Dean KSAC approval
-                </span>
-              )}
-            </div>
-
-            {previewDocument ? (
-              <div className="border border-zinc-200 rounded-xl p-4 bg-zinc-50">
-                <EventProposalDocument
-                  proposal={selectedProposal}
-                  canPrint={isDocumentApprovedForPrint(selectedProposal.status)}
-                />
-              </div>
-            ) : showMinorEdits && minorEdits ? (
-              <div className="border border-zinc-200 rounded-xl p-5 bg-zinc-50/70 space-y-4 text-xs">
-                <div className="flex items-center justify-between border-b border-zinc-200 pb-2.5">
-                  <span className="font-semibold text-zinc-900">
-                    FIC Minor Corrections (Spelling, Details &amp; Budget)
-                  </span>
-                  <span className="font-mono tabular-nums text-[11px] text-zinc-600">
-                    Recalculated Total: Rs.{" "}
-                    {formatIndianCurrency(
-                      minorEdits.budgetItems.reduce((s, b) => s + (Number(b.totalCost) || 0), 0)
-                    )}
-                    /-
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Event Name</label>
-                    <input
-                      type="text"
-                      value={minorEdits.eventName}
-                      onChange={(e) => setMinorEdits({ ...minorEdits, eventName: e.target.value })}
-                      className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Tagline</label>
-                    <input
-                      type="text"
-                      value={minorEdits.tagline}
-                      onChange={(e) => setMinorEdits({ ...minorEdits, tagline: e.target.value })}
-                      className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Venue / Campus</label>
-                    <input
-                      type="text"
-                      value={minorEdits.venueCampus}
-                      onChange={(e) => setMinorEdits({ ...minorEdits, venueCampus: e.target.value })}
-                      className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Dates Display</label>
-                    <input
-                      type="text"
-                      value={minorEdits.dateDisplay}
-                      onChange={(e) => setMinorEdits({ ...minorEdits, dateDisplay: e.target.value })}
-                      className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-600 mb-1">Background Narrative</label>
-                  <textarea
-                    rows={3}
-                    value={minorEdits.background}
-                    onChange={(e) => setMinorEdits({ ...minorEdits, background: e.target.value })}
-                    className="w-full rounded-lg border border-zinc-200 bg-white p-2.5 text-zinc-900"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-medium text-zinc-600">Budget Line Items</label>
-                    <span className="text-[11px] text-zinc-500">
-                      {numberToIndianRupeeWords(
-                        minorEdits.budgetItems.reduce((s, b) => s + (Number(b.totalCost) || 0), 0)
-                      )}
-                    </span>
-                  </div>
-                  {minorEdits.budgetItems.map((item, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                      <input
-                        type="text"
-                        value={item.particulars}
-                        onChange={(e) => {
-                          const next = [...minorEdits.budgetItems];
-                          next[idx] = { ...next[idx], particulars: e.target.value };
-                          setMinorEdits({ ...minorEdits, budgetItems: next });
-                        }}
-                        className="col-span-6 rounded-lg border border-zinc-200 bg-white p-2 text-zinc-900"
-                        placeholder="Particulars"
-                      />
-                      <input
-                        type="text"
-                        value={item.quantity}
-                        onChange={(e) => {
-                          const next = [...minorEdits.budgetItems];
-                          next[idx] = { ...next[idx], quantity: e.target.value };
-                          setMinorEdits({ ...minorEdits, budgetItems: next });
-                        }}
-                        className="col-span-2 rounded-lg border border-zinc-200 bg-white p-2 text-zinc-900"
-                        placeholder="Qty"
-                      />
-                      <input
-                        type="number"
-                        value={item.totalCost}
-                        onChange={(e) => {
-                          const next = [...minorEdits.budgetItems];
-                          next[idx] = { ...next[idx], totalCost: Number(e.target.value) || 0 };
-                          setMinorEdits({ ...minorEdits, budgetItems: next });
-                        }}
-                        className="col-span-4 rounded-lg border border-zinc-200 bg-white p-2 font-mono tabular-nums text-zinc-900"
-                        placeholder="Total (INR)"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    disabled={actionLoading}
-                    onClick={() => handleFicProposalAction("SAVE_MINOR_EDITS")}
-                    className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition-colors cursor-pointer"
-                  >
-                    Save Corrections
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-1">
-                    <span className="block text-[11px] text-zinc-400 font-medium uppercase tracking-wider">Dates &amp; Mode</span>
-                    <div className="font-medium font-mono tabular-nums text-zinc-900">{selectedProposal.dateDisplay || selectedProposal.startDate} ({selectedProposal.eventMode})</div>
-                  </div>
-                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-1">
-                    <span className="block text-[11px] text-zinc-400 font-medium uppercase tracking-wider">Sanctioned Budget</span>
-                    <div className="text-zinc-900 font-mono tabular-nums font-semibold text-sm">Rs. {formatIndianCurrency(selectedProposal.budgetTotal || 0)}/-</div>
-                  </div>
-                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-1">
-                    <span className="block text-[11px] text-zinc-400 font-medium uppercase tracking-wider">Current Status</span>
-                    <div>{getStatusBadge(selectedProposal.status)}</div>
-                  </div>
-                </div>
-
-                {/* Security Requisition overview */}
-                {Array.isArray(selectedProposal.securityRequirements) && selectedProposal.securityRequirements.length > 0 && (
-                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
-                    <strong className="font-medium text-zinc-900 block mb-1.5">Campus Security Requisition ({selectedProposal.securityRequirements.length} items)</strong>
-                    <ul className="list-disc pl-4 space-y-1 text-zinc-600">
-                      {selectedProposal.securityRequirements.map((s: any, idx: number) => (
-                        <li key={idx}>
-                          {s.securityType} &mdash; <span className="font-mono tabular-nums">{s.quantity}</span> personnel at {s.campus} ({s.timings})
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* Felicitation Requisition overview */}
-                {Array.isArray(selectedProposal.felicitationRequirements) && selectedProposal.felicitationRequirements.length > 0 && (
-                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
-                    <strong className="font-medium text-zinc-900 block mb-1.5">Dignitary Felicitation Materials ({selectedProposal.felicitationRequirements.length} items)</strong>
-                    <ul className="list-disc pl-4 space-y-1 text-zinc-600">
-                      {selectedProposal.felicitationRequirements.map((f: any, idx: number) => (
-                        <li key={idx}>
-                          {f.item} (Qty: <span className="font-mono tabular-nums">{f.quantity}</span>) for {f.recipientDignitary}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* Sponsors & MoU overview */}
-                {Array.isArray(selectedProposal.sponsors) && selectedProposal.sponsors.length > 0 && (
-                  <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
-                    <strong className="font-medium text-zinc-900 block mb-1.5">Sponsors &amp; MoU Attachments ({selectedProposal.sponsors.length} sponsors)</strong>
-                    <ul className="list-disc pl-4 space-y-1 text-zinc-600">
-                      {selectedProposal.sponsors.map((sp: any, idx: number) => (
-                        <li key={idx}>
-                          {sp.name} ({sp.tier}) &mdash; <span className="font-mono tabular-nums">Rs. {formatIndianCurrency(sp.contributionAmount || 0)}/-</span> {sp.mouFileName ? `[MoU: ${sp.mouFileName}]` : "[No MoU]"}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* FIC Action & Remarks or Read-Only Post-FIC Updates */}
-            {selectedProposal.status === "PENDING_FIC" || selectedProposal.status === "SUBMITTED" ? (
-              <div className="space-y-3 pt-4 border-t border-zinc-100">
-                <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Faculty In-Charge Evaluation Remarks (Endorsement Note / Feedback)
-                </label>
-                <textarea
-                  value={ficRemarks}
-                  onChange={(e) => setFicRemarks(e.target.value)}
-                  placeholder="e.g. Recommended and endorsed for Dean KSAC approval. Budget and security requirements are verified."
-                  className="w-full text-xs p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900 focus:border-zinc-900 focus:bg-white transition-all"
-                  rows={3}
-                />
-
-                <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    disabled={actionLoading}
-                    onClick={() => handleFicProposalAction("REJECT")}
-                    className="px-4 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-red-50 text-red-600 font-medium text-xs transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    Reject Proposal
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionLoading}
-                    onClick={() => handleFicProposalAction("REQUEST_REVISION")}
-                    className="px-4 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium text-xs transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    Request Revisions
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionLoading}
-                    onClick={() => handleFicProposalAction("APPROVE")}
-                    className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    Approve &amp; Forward to Dean KSAC
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200/80 text-xs space-y-1.5">
-                <div className="font-semibold text-zinc-900">
-                  Stage Update ({selectedProposal.status?.replace(/_/g, " ")})
-                </div>
-                {selectedProposal.deanNote && (
-                  <p className="text-zinc-700">
-                    <strong>Dean Remarks:</strong> {selectedProposal.deanNote}
-                  </p>
-                )}
-                {selectedProposal.lastModifiedBy?.name && (
-                  <p className="text-zinc-500">
-                    Last modified by {selectedProposal.lastModifiedBy.name} ({selectedProposal.lastModifiedBy.role})
-                  </p>
-                )}
-                <p className="text-zinc-500">
-                  {isDocumentApprovedForPrint(selectedProposal.status)
-                    ? "Plan is officially sanctioned. You can print or download the A4 document from the Document Preview above."
-                    : "Plan has progressed beyond FIC review. Further modifications are restricted to Dean KSAC."}
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

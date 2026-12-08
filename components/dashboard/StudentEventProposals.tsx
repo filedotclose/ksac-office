@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import OfficeMasthead from "@/components/OfficeMasthead";
 import { IUser } from "@/types/user";
 import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
 import {
@@ -22,8 +23,12 @@ import { KSAC_SOCIETIES } from "@/lib/ksacSocieties";
 import EventProposalDocument from "./EventProposalDocument";
 import SignedSoftcopyViewer from "./SignedSoftcopyViewer";
 
+export type ProposalView = "list" | "builder" | "preview" | "rough";
+
 interface Props {
   user: IUser;
+  view: ProposalView;
+  onViewChange: (view: ProposalView) => void;
   authorizedSocieties: Array<{ society: string; position: string; allocatedRoom?: string }>;
   initialProposalToEdit?: any | null;
   onClearExternalEdit?: () => void;
@@ -31,6 +36,8 @@ interface Props {
 
 export default function StudentEventProposals({
   user,
+  view: viewMode,
+  onViewChange: setViewMode,
   authorizedSocieties,
   initialProposalToEdit,
   onClearExternalEdit,
@@ -45,8 +52,8 @@ export default function StudentEventProposals({
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  // View Mode: "list" | "builder" | "preview"
-  const [viewMode, setViewMode] = useState<"list" | "builder" | "preview" | "rough">("list");
+  const [builderStep, setBuilderStep] = useState(0);
+  const [builderValidation, setBuilderValidation] = useState(false);
   const [previewReturnMode, setPreviewReturnMode] = useState<"list" | "builder">("list");
   const [selectedProposal, setSelectedProposal] = useState<any | null>(null);
   const [viewingSoftcopy, setViewingSoftcopy] = useState<any | null>(null);
@@ -502,6 +509,8 @@ export default function StudentEventProposals({
   };
 
   const handleResetBuilder = () => {
+    setBuilderStep(0);
+    setBuilderValidation(false);
     setEditingId(null);
     setSelectedProposal(null);
     setEventName("");
@@ -538,6 +547,8 @@ export default function StudentEventProposals({
   };
 
   const handleEditProposal = (p: any) => {
+    setBuilderStep(0);
+    setBuilderValidation(false);
     setEditingId(p._id);
     setSelectedProposal(p);
     setSociety(p.society || defaultSociety);
@@ -615,14 +626,22 @@ export default function StudentEventProposals({
     setEnabledSections((prev) => prev.filter((k) => k !== key));
   };
 
+  const builderSections = ["Event details", "Programme", "Budget", "Requirements", "Review"];
+
+  const goToBuilderStep = (step: number, fieldId = "builder-step-title") => {
+    setBuilderStep(step);
+    requestAnimationFrame(() => document.getElementById(fieldId)?.focus());
+  };
+
   const handleSaveOrSubmit = async (saveAsDraft: boolean) => {
     setToast(null);
+    setBuilderValidation(true);
     if (!eventName.trim()) {
-      setToast({ type: "error", text: "Please enter the Event Name." });
+      goToBuilderStep(0, "proposal-event-name");
       return;
     }
     if (!background.trim()) {
-      setToast({ type: "error", text: "Please provide the Event Background narrative." });
+      goToBuilderStep(0, "proposal-background");
       return;
     }
 
@@ -725,27 +744,19 @@ export default function StudentEventProposals({
     }
   };
 
-  const getStatusDot = (status: string) => {
-    switch (status) {
-      case "APPROVED":
-        return "bg-emerald-600";
-      case "REJECTED":
-        return "bg-red-600";
-      case "SUBMITTED":
-        return "bg-zinc-700";
-      default:
-        return "bg-zinc-400";
-    }
-  };
-
   const getStatusLabel = (status: string) => {
     switch (status) {
       case "DRAFT":
         return "Draft";
+      case "PENDING_FIC":
+        return "Pending faculty";
+      case "PENDING_DEAN":
       case "SUBMITTED":
-        return "Pending Dean Review";
+        return "Pending Dean";
+      case "REVISION_REQUESTED_FIC":
+      case "REVISION_REQUESTED_DEAN":
       case "REVISION_REQUESTED":
-        return "Revision Requested";
+        return "Revision requested";
       case "APPROVED":
         return "Approved by Dean KSAC";
       case "SIGNED_SOFTCOPY_SUBMITTED":
@@ -795,123 +806,32 @@ export default function StudentEventProposals({
       (p.venueCampus || "").toLowerCase().includes(q);
     return matchesStatus && matchesSearch;
   });
+  const draftCount = activeProposals.filter((proposal) => proposal.status === "DRAFT").length;
+  const priorityProposal = isLead
+    ? activeProposals.find((proposal) => REVISION_STATUSES.includes(proposal.status) && !isProposalLockedFromEditing(proposal))
+      ?? activeProposals.find((proposal) => proposal.status === "DRAFT" && !isProposalLockedFromEditing(proposal))
+    : undefined;
+  const orderedProposals = [...filteredProposals].sort((a, b) => Number(REVISION_STATUSES.includes(b.status)) - Number(REVISION_STATUSES.includes(a.status)));
+  const startNewProposal = () => {
+    handleResetBuilder();
+    setViewMode("builder");
+  };
 
   return (
     <div className="space-y-6">
-      {/* 1. ROLE-AWARE HEADER BANNER */}
-      <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              {isLead ? (
-                <>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-zinc-900 text-white tracking-wide">
-                    Society Leadership Portal &bull; {user.role === "vice_president" || user.position === "Vice-President" ? "Vice-President" : "President"}
-                  </span>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 text-zinc-700 border border-zinc-200/80">
-                    Event Proposal &amp; Notesheet System
-                  </span>
-                  {user.allocatedRoom && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-500 bg-zinc-50 border border-zinc-200/60">
-                      {user.allocatedRoom}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 text-zinc-700 border border-zinc-200/80 tracking-wide">
-                    Student Body Portal &bull; Attendee Mode
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200/80">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                    Official Campus Events &amp; Notices
-                  </span>
-                </>
-              )}
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-              <h2 className="text-xl sm:text-2xl font-semibold text-zinc-900 tracking-tight">
-                {isLead ? "Event Approval & Notesheet Builder" : "Campus Event Directory & Notices"}
-              </h2>
-              <span className="rounded-md border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700">
-                Welcome, <strong className="font-semibold text-zinc-900">{user.name}</strong>
-              </span>
-            </div>
-            <p className="mt-1 text-xs sm:text-sm text-zinc-500 max-w-2xl leading-relaxed">
-              {isLead
-                ? "Build modular proposals & requirements, route through FIC & Dean KSAC review, print formal A4 notesheets for signatures, and upload verified softcopies."
-                : "Browse verified, sanctioned student activities and society events approved by Dean KSAC. Event proposal drafting and notesheet generation are restricted to designated Society Presidents & Vice-Presidents."}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {isLead ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("rough")}
-                  className={`rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
-                    viewMode === "rough"
-                      ? "bg-zinc-900 text-white border-zinc-900"
-                      : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                  }`}
-                >
-                  Rough Requests (<span className="font-mono tabular-nums">{roughRequests.length}</span>)
-                </button>
-                {viewMode !== "list" && (
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("list")}
-                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer"
-                  >
-                    &larr; All Proposals (<span className="font-mono tabular-nums">{proposals.length}</span>)
-                  </button>
-                )}
-                {viewMode === "builder" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedProposal(buildLiveProposalSnapshot());
-                      setPreviewReturnMode("builder");
-                      setViewMode("preview");
-                    }}
-                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-50 cursor-pointer"
-                  >
-                    Live Document Preview
-                  </button>
-                )}
-                {viewMode === "list" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleResetBuilder();
-                      setViewMode("builder");
-                    }}
-                    className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-zinc-800 cursor-pointer"
-                  >
-                    + New Event Proposal
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
-                {viewMode === "preview" && (
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("list")}
-                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer"
-                  >
-                    &larr; Back to Events ({proposals.length})
-                  </button>
-                )}
-                <span className="text-[11px] font-medium text-zinc-500 bg-zinc-50 px-3 py-1.5 rounded-lg border border-zinc-200/80">
-                  Read-Only Attendee Access
-                </span>
-              </>
-            )}
-          </div>
+      {viewMode === "builder" && (
+        <OfficeMasthead label="Proposal builder" title={eventName.trim() || "New proposal"} className="rounded-xl">
+          <p>{society}</p>
+        </OfficeMasthead>
+      )}
+      {viewMode !== "list" && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-white p-2.5 sm:px-4">
+          <button type="button" onClick={() => setViewMode("list")} className="office-button">← {isLead ? "All proposals" : "Back to events"}</button>
+          {isLead && viewMode === "builder" && (
+            <button type="button" onClick={() => { setSelectedProposal(buildLiveProposalSnapshot()); setPreviewReturnMode("builder"); setViewMode("preview"); }} className="office-button">Preview A4</button>
+          )}
         </div>
-      </div>
+      )}
 
       {/* Toast Feedback */}
       {toast && (
@@ -1134,489 +1054,169 @@ export default function StudentEventProposals({
         </div>
       )}
 
-      {/* ==================== VIEW 1: PROPOSALS LIST ==================== */}
       {viewMode === "list" && (
-        <div className="space-y-5">
-          {/* Executive KPI Stats Cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-            <button
-              type="button"
-              onClick={() => setStatusFilter("ALL")}
-              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                statusFilter === "ALL"
-                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
-                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Total Proposals
-                </span>
+        <section aria-labelledby="society-proposals-title" className="min-w-0 space-y-4">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-3">
+            <div>
+              <h2 id="society-proposals-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">{isLead ? "My proposals" : "Campus events"}</h2>
+              {isLead && <p className="mt-1 text-sm text-zinc-600">Draft events, respond to reviewers, and manage signed copies.</p>}
+            </div>
+            {isLead && <button type="button" onClick={startNewProposal} className="office-button office-button-primary"><span aria-hidden="true">+</span> New proposal</button>}
+          </header>
+
+          {priorityProposal && statusFilter === "ALL" && !searchQuery.trim() && (
+            <section aria-label="Your next action" className="grid min-w-0 gap-3 rounded-lg border border-zinc-200 border-l-4 border-l-[#a6be66] bg-white p-3.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium tracking-wider text-zinc-600 uppercase">Your next action</p>
+                <h3 className="mt-1 text-lg leading-tight font-semibold tracking-tight">{priorityProposal.eventName || "Untitled proposal"}</h3>
+                <p className="mt-1 text-sm text-zinc-600">{priorityProposal.status === "DRAFT" ? "Resume your draft when you are ready to submit." : "A reviewer has requested changes to this proposal."}</p>
               </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{proposals.length}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Society submissions</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStatusFilter("SUBMITTED")}
-              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                statusFilter === "SUBMITTED"
-                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
-                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Awaiting Dean
-                </span>
-              </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{pendingCount}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Under Dean review</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStatusFilter("APPROVED")}
-              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                statusFilter === "APPROVED"
-                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
-                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Approved &amp; Unlocked
-                </span>
-                <span className="w-2 h-2 rounded-full bg-emerald-600" />
-              </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{approvedCount}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Ready for A4 printout</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStatusFilter("SIGNED_SOFTCOPY_SUBMITTED")}
-              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                statusFilter === "SIGNED_SOFTCOPY_SUBMITTED"
-                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
-                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Signed &amp; Archived
-                </span>
-              </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{softcopyCount}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Hardcopy scans uploaded</div>
-            </button>
-          </div>
-
-          {/* Filter Bar & Search Input */}
-          <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-3.5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
-              {[
-                { id: "ALL", label: `All (${activeProposals.length})` },
-                { id: "SUBMITTED", label: `Under Review (${pendingCount})` },
-                { id: "APPROVED", label: `Approved (${approvedCount})` },
-                { id: "SIGNED_SOFTCOPY_SUBMITTED", label: `Signed Scans (${softcopyCount})` },
-                { id: "REVISION_REQUESTED", label: `Revision (${revisionCount})` },
-                { id: "ARCHIVED", label: `Archived (${archivedCount})` },
-              ].map((st) => (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => setStatusFilter(st.id)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                    statusFilter === st.id
-                      ? "bg-white text-zinc-900 shadow-xs"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  {st.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="relative min-w-[240px]">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search event name or campus..."
-                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {[1, 2].map((n) => (
-                <div
-                  key={n}
-                  className="h-40 animate-pulse rounded-2xl border border-zinc-200/80 bg-white p-5"
-                />
-              ))}
-            </div>
-          ) : filteredProposals.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-zinc-200 bg-white p-12 text-center shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
-              <h3 className="text-sm font-semibold text-zinc-900">
-                {isLead ? "No Event Proposals Found" : "No Approved Campus Events Found"}
-              </h3>
-              <p className="mx-auto mt-1 max-w-md text-xs text-zinc-500">
-                {isLead
-                  ? "Start a new Event Approval & Requirement form using the builder. Once approved by Dean KSAC, you can print the official Notesheet & Proposal for physical signatures."
-                  : "There are currently no approved or scheduled society events visible on the campus calendar."}
-              </p>
-              {isLead && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleResetBuilder();
-                    setViewMode("builder");
-                  }}
-                  className="mt-4 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-                >
-                  + Initiate First Event Proposal
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid gap-3.5">
-              {filteredProposals.map((p) => {
-                const isPrintUnlocked =
-                  p.status === "APPROVED" ||
-                  p.status === "SIGNED_SOFTCOPY_SUBMITTED" ||
-                  p.status === "COMPLETED";
-                const sentMailsCount = (p.departmentMails || []).filter(
-                  (m: any) => m.status === "SENT"
-                ).length;
-                const totalMailsCount = (p.departmentMails || []).length;
-
-                return (
-                  <div
-                    key={p._id}
-                    className={`rounded-2xl border bg-white p-5 transition-colors hover:border-zinc-300 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] ${
-                      p.status === "APPROVED"
-                        ? "border-emerald-200/90"
-                        : "border-zinc-200/80"
-                    }`}
-                  >
-                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-                      <div className="space-y-2 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${getStatusBadge(
-                              p.status
-                            )}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot(p.status)}`} />
-                            {getStatusLabel(p.status)}
-                          </span>
-                          <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
-                            {p.society}
-                          </span>
-                          <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
-                            {p.eventMode || "OFFLINE"}
-                          </span>
-                          {p.approvalTrack === "EXPEDITED" && (
-                            <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white">
-                              Expedited Executive Clearance
-                            </span>
-                          )}
-                          <span className="text-xs text-zinc-500">
-                            <span className="font-mono tabular-nums text-zinc-700 font-medium">{p.dateDisplay || p.startDate}</span> &bull; {p.venueCampus}
-                          </span>
-                        </div>
-
-                        <h3 className="text-base sm:text-lg font-semibold text-zinc-900 tracking-tight">
-                          {p.eventName}
-                          {p.tagline ? (
-                            <span className="ml-2 text-xs font-normal text-zinc-500">
-                              &mdash; {p.tagline}
-                            </span>
-                          ) : null}
-                        </h3>
-
-                        <p className="line-clamp-2 text-xs text-zinc-500 leading-relaxed">
-                          {p.background}
-                        </p>
-                      </div>
-
-                      {/* Right Budget Summary Block */}
-                      <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5 text-right sm:min-w-[190px] shrink-0">
-                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                          {isPrintUnlocked ? "Approved Budget" : "Proposed Budget"}
-                        </div>
-                        <div className="text-lg font-semibold font-mono tabular-nums text-zinc-900 mt-0.5">
-                          Rs. {formatIndianCurrency(p.budgetTotal || 0)}/-
-                        </div>
-                        <div className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
-                          Mails: <span className="text-zinc-900 font-medium">{sentMailsCount}</span>/{totalMailsCount} Sent
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Step-by-Step Progress Roadmap Stepper */}
-                    <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-4 rounded-xl bg-zinc-50 p-2.5 border border-zinc-200/60 text-[11px]">
-                      <div className={`flex items-center gap-1.5 font-medium ${p.status === "DRAFT" ? "text-zinc-500" : "text-zinc-900"}`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${p.status === "DRAFT" ? "bg-zinc-400" : "bg-emerald-600"}`} />
-                        <span>{p.status === "DRAFT" ? "1. Draft Form" : "1. Submitted"}</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 font-medium ${["PENDING_DEAN", "APPROVED", "SIGNED_SOFTCOPY_SUBMITTED", "COMPLETED"].includes(p.status) ? "text-zinc-900" : p.status === "PENDING_FIC" ? "text-zinc-700" : "text-zinc-400"}`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${["PENDING_DEAN", "APPROVED", "SIGNED_SOFTCOPY_SUBMITTED", "COMPLETED"].includes(p.status) ? "bg-emerald-600" : p.status === "PENDING_FIC" ? "bg-zinc-500" : "bg-zinc-300"}`} />
-                        <span>
-                          {["PENDING_DEAN", "APPROVED", "SIGNED_SOFTCOPY_SUBMITTED", "COMPLETED"].includes(p.status)
-                            ? p.approvalTrack === "EXPEDITED" && !p.ficApproval?.approvedAt
-                              ? "2. Expedited Track"
-                              : "2. FIC Endorsed"
-                            : "2. FIC Review"}
-                        </span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 font-medium ${isPrintUnlocked ? "text-zinc-900" : p.status === "PENDING_DEAN" ? "text-zinc-700" : "text-zinc-400"}`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${isPrintUnlocked ? "bg-emerald-600" : p.status === "PENDING_DEAN" ? "bg-zinc-500" : "bg-zinc-300"}`} />
-                        <span>{isPrintUnlocked ? "3. Dean Approved" : "3. Dean Review"}</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 font-medium ${p.signedSoftcopy?.verifiedByDean ? "text-zinc-900" : p.signedSoftcopy?.dataUrl ? "text-zinc-700" : "text-zinc-400"}`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${p.signedSoftcopy?.verifiedByDean ? "bg-emerald-600" : p.signedSoftcopy?.dataUrl ? "bg-zinc-500" : "bg-zinc-300"}`} />
-                        <span>{p.signedSoftcopy?.verifiedByDean ? "4. Verified Archive" : "4. Print & Upload"}</span>
-                      </div>
-                    </div>
-
-                    {p.deanNote && (
-                      <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-700">
-                        <span className="font-medium text-zinc-900">Dean KSAC Note:</span> {p.deanNote}
-                      </div>
-                    )}
-
-                    {/* Action Bar */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedProposal(p);
-                            setPreviewReturnMode("list");
-                            setViewMode("preview");
-                          }}
-                          className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                            isPrintUnlocked
-                              ? "bg-zinc-900 text-white hover:bg-zinc-800"
-                              : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                          }`}
-                        >
-                          {isLead
-                            ? isPrintUnlocked
-                              ? "View & Print Official Notesheet (A4)"
-                              : "Preview Formal Document"
-                            : "View Approved Event Notice & Document"}
-                        </button>
-
-                        {!isProposalLockedFromEditing(p) &&
-                          (isDeanUser ||
-                            (isLead &&
-                              (p.status === "DRAFT" ||
-                                p.status === "PENDING_FIC" ||
-                                p.status === "REVISION_REQUESTED_FIC" ||
-                                p.status === "REVISION_REQUESTED_DEAN" ||
-                                p.status === "REVISION_REQUESTED"))) && (
-                            <button
-                              type="button"
-                              onClick={() => handleEditProposal(p)}
-                              className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
-                            >
-                              Edit Form &amp; Sections
-                            </button>
-                          )}
-                      </div>
-
-                      {/* Step 4: Softcopy Scan Actions */}
-                      {isPrintUnlocked && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {p.signedSoftcopy?.dataUrl && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setViewingSoftcopy({
-                                  ...p.signedSoftcopy,
-                                  eventName: p.eventName,
-                                })
-                              }
-                              className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
-                            >
-                              {p.signedSoftcopy.verifiedByDean ? "View Verified Softcopy" : "View Uploaded Scan"}
-                            </button>
-                          )}
-                          {isLead && !isProposalLockedFromEditing(p) && (
-                            <label className="cursor-pointer rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50">
-                              {uploadingId === p._id
-                                ? "Uploading Scan..."
-                                : p.signedSoftcopy?.dataUrl
-                                ? "Replace Signed Scan"
-                                : "Upload Signed Hardcopy Scan"}
-                              <input
-                                type="file"
-                                accept=".pdf,image/png,image/jpeg,image/webp"
-                                className="hidden"
-                                disabled={uploadingId === p._id}
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (file) handleUploadSignedCopy(p._id, file);
-                                  e.target.value = "";
-                                }}
-                              />
-                            </label>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+              <button type="button" className="office-button justify-self-start" onClick={() => handleEditProposal(priorityProposal)}>
+                {priorityProposal.status === "DRAFT" ? "Continue draft" : "Respond to feedback"} <span aria-hidden="true">→</span>
+              </button>
+            </section>
           )}
-        </div>
+
+          <div className="office-proposal-ledger min-w-0 rounded-xl border border-zinc-200 bg-white">
+            <div className="flex flex-wrap items-end gap-3 border-b border-zinc-200 p-3 sm:p-4">
+              <label className="block min-w-0 grow basis-48 text-sm font-medium">
+                Search proposals
+                <input type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Event, society, or venue" className="office-field mt-1 min-h-9 py-1.5 text-sm" />
+              </label>
+              <label className="block min-w-0 grow basis-40 text-sm font-medium sm:max-w-60">
+                Status
+                <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="office-field mt-1 min-h-9 py-1.5 text-sm">
+                  {[
+                    ["ALL", "All active", activeProposals.length],
+                    ["DRAFT", "Drafts", draftCount],
+                    ["REVISION_REQUESTED", "Revision requested", revisionCount],
+                    ["SUBMITTED", "Under review", pendingCount],
+                    ["APPROVED", "Approved", approvedCount],
+                    ["SIGNED_SOFTCOPY_SUBMITTED", "Signed copies", softcopyCount],
+                    ["ARCHIVED", "Archived", archivedCount],
+                  ].map(([id, label, count]) => <option key={id} value={id}>{label} ({count})</option>)}
+                </select>
+              </label>
+            </div>
+            {loading && proposals.length === 0 ? (
+              <p role="status" className="p-5 text-sm text-zinc-600">Loading proposals…</p>
+            ) : orderedProposals.length === 0 ? (
+              <div className="space-y-2 px-4 py-7 sm:px-6">
+                <h3 className="text-lg font-semibold tracking-tight">{statusFilter === "ALL" && !searchQuery ? "No proposals yet" : "No proposals match these filters"}</h3>
+                <p className="text-sm text-zinc-600">{statusFilter === "ALL" && !searchQuery ? "New proposals will appear here as soon as you save a draft." : "Clear the search and status filters to see all active proposals."}</p>
+                {statusFilter !== "ALL" || searchQuery ? <button type="button" className="office-button" onClick={() => { setStatusFilter("ALL"); setSearchQuery(""); }}>Clear filters</button> : isLead && <button type="button" className="office-button" onClick={startNewProposal}>Create a proposal</button>}
+              </div>
+            ) : (
+              <>
+                <div aria-hidden="true" className="office-proposal-columns office-proposal-column-labels border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] font-medium tracking-wider text-zinc-600 uppercase">
+                  <span>Event proposal</span><span>Status</span><span>Budget</span><span className="sr-only">Action</span>
+                </div>
+                <ul aria-label="Proposals" className="divide-y divide-zinc-200">
+                  {orderedProposals.map((proposal) => {
+                    const status = String(proposal.status || "");
+                    const isRevision = REVISION_STATUSES.includes(status);
+                    const printUnlocked = isDocumentApprovedForPrint(status);
+                    const canEdit = !isProposalLockedFromEditing(proposal) && (isDeanUser || (isLead && (isRevision || status === "DRAFT" || status === "PENDING_FIC")));
+                    const editFirst = canEdit && (isRevision || status === "DRAFT");
+                    const mailCount = proposal.departmentMails?.length || 0;
+                    const sentMails = (proposal.departmentMails || []).filter((mail: { status?: string }) => mail.status === "SENT").length;
+                    const feedback = proposal.deanNote || (isRevision ? proposal.ficApproval?.remarks : null);
+                    const openNotesheet = () => {
+                      setSelectedProposal(proposal);
+                      setPreviewReturnMode("list");
+                      setViewMode("preview");
+                    };
+                    return (
+                      <li key={proposal._id} className="min-w-0 px-3 py-3 sm:px-4">
+                        <div className="office-proposal-columns grid min-w-0 items-start gap-2.5">
+                          <div className="min-w-0">
+                            <h3 className="leading-tight font-semibold tracking-tight">{proposal.eventName || "Untitled proposal"}</h3>
+                            <p className="mt-1 text-xs text-zinc-600">{proposal.society}{proposal.venueCampus ? " · " + proposal.venueCampus : ""}</p>
+                            {(proposal.dateDisplay || proposal.startDate) && (
+                              <p className="mt-1 font-mono text-[11px] tabular-nums text-zinc-600">{proposal.dateDisplay || proposal.startDate}</p>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <span className={"inline-flex max-w-full rounded border px-1.5 py-0.5 text-[11px] font-medium " + (isRevision ? "office-status-attention" : getStatusBadge(status))}>
+                              {getStatusLabel(status)}
+                            </span>
+                            {proposal.approvalTrack === "EXPEDITED" && <p className="mt-1 text-[11px] text-zinc-600">Expedited review</p>}
+                          </div>
+                          <div>
+                            <span className="office-proposal-budget-label text-[11px] text-zinc-600">Budget </span>
+                            <span className="font-mono text-xs tabular-nums">₹{formatIndianCurrency(proposal.budgetTotal || 0)}</span>
+                          </div>
+                          <div className="office-proposal-action">
+                            <button type="button" className={"office-button " + (editFirst ? "office-button-primary" : "")} onClick={editFirst ? () => handleEditProposal(proposal) : openNotesheet}>
+                              {editFirst ? status === "DRAFT" ? "Resume draft" : "Revise proposal" : printUnlocked ? "Open notesheet" : "Preview"}
+                            </button>
+                          </div>
+                        </div>
+                        {isRevision && feedback && <p className="mt-3 border-l-2 border-[#d3ba58] pl-2.5 text-sm text-zinc-700">{feedback}</p>}
+                        <details className="mt-2">
+                          <summary className="w-fit cursor-pointer rounded text-xs font-medium text-zinc-600 hover:text-zinc-900">Details and actions</summary>
+                          <div className="mt-2 space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                            {proposal.tagline && <p className="text-sm font-medium">{proposal.tagline}</p>}
+                            {proposal.background && <p className="text-sm text-zinc-600">{proposal.background}</p>}
+                            {feedback && !isRevision && <p className="text-sm text-zinc-700"><strong className="font-medium">Reviewer note</strong> {feedback}</p>}
+                            <p className="text-xs text-zinc-600">
+                              {proposal.eventMode || "OFFLINE"} · <span className="font-mono tabular-nums">{sentMails}/{mailCount}</span> department emails sent
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {editFirst && <button type="button" className="office-button" onClick={openNotesheet}>Preview notesheet</button>}
+                              {canEdit && !editFirst && <button type="button" className="office-button" onClick={() => handleEditProposal(proposal)}>Edit proposal</button>}
+                              {printUnlocked && proposal.signedSoftcopy?.dataUrl && (
+                                <button type="button" className="office-button" onClick={() => setViewingSoftcopy({ ...proposal.signedSoftcopy, eventName: proposal.eventName })}>
+                                  {proposal.signedSoftcopy.verifiedByDean ? "View verified copy" : "View signed copy"}
+                                </button>
+                              )}
+                              {printUnlocked && isLead && !isProposalLockedFromEditing(proposal) && (
+                                <label className="office-button focus-within:outline-2 focus-within:outline-offset-2">
+                                  {uploadingId === proposal._id ? "Uploading…" : proposal.signedSoftcopy?.dataUrl ? "Replace signed copy" : "Upload signed copy"}
+                                  <input type="file" accept=".pdf,image/png,image/jpeg,image/webp" className="sr-only" disabled={uploadingId === proposal._id} onChange={(event) => {
+                                    const file = event.target.files?.[0];
+                                    if (file) void handleUploadSignedCopy(proposal._id, file);
+                                    event.target.value = "";
+                                  }} />
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        </details>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </div>
+        </section>
       )}
 
-      {/* ==================== VIEW 2: FORM BUILDER ==================== */}
       {viewMode === "builder" && (
-        <div className="space-y-6">
-          {/* LEVEL 1 DROPDOWN: ADD / MANAGE DOCUMENT SECTIONS */}
-          <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
-            <label
-              htmlFor="section-module-dropdown"
-              className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500"
-            >
-              Step 1 &bull; Select &amp; Toggle Document Modules
-            </label>
-            <p className="mt-1 text-xs text-zinc-500">
-              Choose which sections and departmental requirement tables belong in your event document.
-            </p>
-
-            <div className="mt-3 flex flex-col gap-2.5 sm:flex-row">
-              <select
-                id="section-module-dropdown"
-                aria-label="Select Document Section to Add"
-                value={selectedSectionDropdown}
-                onChange={(e) => setSelectedSectionDropdown(e.target.value)}
-                className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
-              >
-                {SECTION_MODULES.map((mod) => (
-                  <option key={mod.key} value={mod.key}>
-                    {enabledSections.includes(mod.key) ? "[Active] " : "+ [Add] "}
-                    {mod.label} — {mod.description}
-                  </option>
-                ))}
+        <div className="office-builder grid min-w-0 gap-4 lg:grid-cols-[11rem_minmax(0,1fr)]">
+          <aside className="min-w-0">
+            <label className="block rounded-lg border border-zinc-200 bg-white p-3 text-sm font-medium lg:hidden">
+              Proposal section
+              <select className="office-field mt-1.5 text-sm" value={builderStep} onChange={(event) => setBuilderStep(Number(event.target.value))}>
+                {builderSections.map((label, index) => <option key={label} value={index}>{label}</option>)}
               </select>
-              <button
-                type="button"
-                onClick={handleAddSectionFromDropdown}
-                className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-              >
-                + Add Selected Section
-              </button>
-            </div>
-
-            {/* Active Section Pills */}
-            <div className="mt-3.5 flex flex-wrap gap-1.5">
-              {SECTION_MODULES.map((mod) => {
-                const active = enabledSections.includes(mod.key);
-                return (
-                  <button
-                    key={mod.key}
-                    type="button"
-                    onClick={() =>
-                      active
-                        ? handleRemoveSection(mod.key)
-                        : setEnabledSections((prev) => [...prev, mod.key])
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                      active
-                        ? "border-zinc-900 bg-zinc-900 text-white"
-                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900"
-                    }`}
-                  >
-                    <span>{active ? "✓" : "+"}</span>
-                    <span>{mod.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* CORE SECTION: NOTESHEET & EVENT OVERVIEW */}
+            </label>
+            <nav aria-label="Proposal sections" className="sticky top-4 hidden space-y-1 rounded-lg border border-zinc-200 bg-white p-2 lg:block">
+              {builderSections.map((label, index) => <button key={label} type="button" className="office-tab w-full" aria-current={index === builderStep ? "step" : undefined} aria-pressed={index === builderStep} onClick={() => goToBuilderStep(index)}>{label}</button>)}
+            </nav>
+          </aside>
+          <div className="min-w-0 space-y-4">
+            <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-zinc-200 pb-2">
+              <h2 id="builder-step-title" tabIndex={-1} className="text-xl font-semibold tracking-tight sm:text-2xl">{builderSections[builderStep]}</h2>
+              <span className="font-mono text-xs tabular-nums text-zinc-600">{builderStep + 1} / {builderSections.length}</span>
+            </header>
+            <section hidden={builderStep !== 0} className="min-w-0 space-y-4">
+              {/* CORE SECTION: NOTESHEET & EVENT OVERVIEW */}
           <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 space-y-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
             <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 pb-2 border-b border-zinc-100">
-              Core Section &bull; Formal Notesheet &amp; Event Details (Mandatory)
+              Notesheet and event details
             </h3>
-
-            {/* Institutional Approval Track Selector */}
-            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-4 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-700">
-                    Approval Routing Track
-                  </span>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    Select Standard Review Track for regular scheduling, or Expedited Executive Clearance for time-sensitive events requiring direct Dean review.
-                  </p>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setApprovalTrack("STANDARD")}
-                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                    approvalTrack === "STANDARD"
-                      ? "bg-zinc-900 border-zinc-900 text-white"
-                      : "bg-white border-zinc-200/80 text-zinc-800 hover:bg-zinc-100"
-                  }`}
-                >
-                  <div className="font-semibold">Standard Review Track</div>
-                  <div className={`text-[11px] mt-0.5 ${approvalTrack === "STANDARD" ? "text-zinc-300" : "text-zinc-500"}`}>
-                    Society Lead &rarr; Assigned FIC Review &rarr; Dean KSAC Sanction
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setApprovalTrack("EXPEDITED")}
-                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                    approvalTrack === "EXPEDITED"
-                      ? "bg-zinc-900 border-zinc-900 text-white"
-                      : "bg-white border-zinc-200/80 text-zinc-800 hover:bg-zinc-100"
-                  }`}
-                >
-                  <div className="font-semibold">Expedited Executive Clearance</div>
-                  <div className={`text-[11px] mt-0.5 ${approvalTrack === "EXPEDITED" ? "text-zinc-300" : "text-zinc-500"}`}>
-                    Urgent timeline: eligible for immediate Dean KSAC fast-track sanction
-                  </div>
-                </button>
-              </div>
-              {approvalTrack === "EXPEDITED" && (
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                    Expedited Clearance Justification (Optional Note for Dean KSAC)
-                  </label>
-                  <input
-                    type="text"
-                    value={expeditedReason}
-                    onChange={(e) => setExpeditedReason(e.target.value)}
-                    placeholder="e.g. Urgent institutional deadline / external guest confirmation within 48 hours"
-                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                  />
-                </div>
-              )}
-            </div>
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
@@ -1685,16 +1285,19 @@ export default function StudentEventProposals({
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
-                  Event Name *
+                <label htmlFor="proposal-event-name" className="mb-1 block text-sm font-medium text-zinc-700">
+                  Event name *
                 </label>
                 <input
-                  type="text"
+                  id="proposal-event-name" type="text"
+                  aria-invalid={builderValidation && !eventName.trim()}
+                  aria-describedby={builderValidation && !eventName.trim() ? "proposal-event-name-error" : undefined}
                   value={eventName}
                   onChange={(e) => setEventName(e.target.value)}
                   placeholder="e.g. OMEGA 6.0 / Codex 2.0 / KATADIGM 1.0"
                   className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
+                {builderValidation && !eventName.trim() && <p id="proposal-event-name-error" className="mt-1 text-sm text-red-700" role="alert">Enter an event name.</p>}
               </div>
 
               <div>
@@ -1858,16 +1461,19 @@ export default function StudentEventProposals({
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
-                1. Event Background (Detailed Narrative) *
+              <label htmlFor="proposal-background" className="mb-1 block text-sm font-medium text-zinc-700">
+                Event background *
               </label>
               <textarea
-                rows={4}
+                id="proposal-background" rows={4}
+                aria-invalid={builderValidation && !background.trim()}
+                aria-describedby={builderValidation && !background.trim() ? "proposal-background-error" : undefined}
                 value={background}
                 onChange={(e) => setBackground(e.target.value)}
                 placeholder="Describe the background, theme, and significance of the event (as printed in Section 1 of the KSAC proposal)..."
                 className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white p-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
+              {builderValidation && !background.trim() && <p id="proposal-background-error" className="mt-1 text-sm text-red-700" role="alert">Describe the event background.</p>}
             </div>
 
             {/* 2. Objectives List */}
@@ -1922,8 +1528,9 @@ export default function StudentEventProposals({
               </div>
             </div>
           </div>
-
-          {/* MODULE: SUB_EVENTS (EVENT FORMAT & SCHEDULE) */}
+            </section>
+            <section hidden={builderStep !== 1} className="min-w-0 space-y-4">
+              {/* MODULE: SUB_EVENTS (EVENT FORMAT & SCHEDULE) */}
           {enabledSections.includes("SUB_EVENTS") && (
             <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 space-y-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
               <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
@@ -2070,6 +1677,342 @@ export default function StudentEventProposals({
               </div>
             </div>
           )}
+
+          {/* MODULE: SPEAKER / GUEST DETAILS */}
+          {enabledSections.includes("SPEAKER") && (
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="pb-2 border-b border-zinc-100">
+                <h3 className="text-sm font-semibold text-zinc-900">
+                  Module &bull; Speaker / Guest Profile &amp; Fee Breakdown
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Guest background and point-of-contact details for institutional hospitality &amp; honorarium coordination.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={speakerDetails.name}
+                  onChange={(e) => setSpeakerDetails({ ...speakerDetails, name: e.target.value })}
+                  placeholder="Speaker Name (e.g. Rajat Sood)"
+                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={speakerDetails.title}
+                  onChange={(e) => setSpeakerDetails({ ...speakerDetails, title: e.target.value })}
+                  placeholder="Title / Credentials"
+                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={speakerDetails.managerContact}
+                  onChange={(e) =>
+                    setSpeakerDetails({ ...speakerDetails, managerContact: e.target.value })
+                  }
+                  placeholder="Manager Contact Info"
+                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                />
+              </div>
+              <textarea
+                rows={2}
+                value={speakerDetails.bio}
+                onChange={(e) => setSpeakerDetails({ ...speakerDetails, bio: e.target.value })}
+                placeholder="Speaker biography & achievements..."
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white p-3 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+              />
+            </div>
+          )}
+
+          {!["SUB_EVENTS", "GUIDELINES", "SPEAKER"].some((section) => enabledSections.includes(section)) && <button className="office-button" type="button" onClick={() => goToBuilderStep(3)}>Choose programme sections</button>}
+            </section>
+            <section hidden={builderStep !== 2} className="min-w-0 space-y-4">
+              {/* MODULE: BUDGET BREAKDOWN TABLE */}
+          {enabledSections.includes("BUDGET") && (
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-900 flex flex-wrap items-center gap-2">
+                    <span>Module &bull; Budget Breakdown Table</span>
+                    <span className="rounded-md border border-zinc-200/80 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+                      Auto-Calculates INR Words &amp; Finance Mail
+                    </span>
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Total:{" "}
+                    <strong className="font-mono tabular-nums text-zinc-900 font-semibold">
+                      Rs. {formatIndianCurrency(computedBudgetTotal)}/-
+                    </strong>{" "}
+                    ({computedBudgetWords})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBudgetItems([
+                      ...budgetItems,
+                      {
+                        slNo: budgetItems.length + 1,
+                        particulars: "Standee (5ft x 2ft)",
+                        quantity: "1",
+                        unitPrice: "300",
+                        totalCost: 300,
+                        category: "FINANCE",
+                      },
+                    ])
+                  }
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+                >
+                  + Add Budget Item
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {budgetItems.map((b, idx) => (
+                  <div
+                    key={idx}
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 items-center"
+                  >
+                    <select
+                      aria-label="Budget Item Preset"
+                      value={
+                        SMART_ITEM_PRESETS.BUDGET.some((p) => p.label === b.particulars)
+                          ? b.particulars
+                          : "Custom Budget Item..."
+                      }
+                      onChange={(e) => {
+                        const next = [...budgetItems];
+                        const preset = SMART_ITEM_PRESETS.BUDGET.find(
+                          (p) => p.label === e.target.value
+                        );
+                        if (preset && preset.label !== "Custom Budget Item...") {
+                          next[idx].particulars = preset.label;
+                          next[idx].unitPrice = preset.defaultPrice;
+                          const q = parseFloat(String(next[idx].quantity).replace(/[^0-9.]/g, "")) || 1;
+                          const u = parseFloat(preset.defaultPrice) || 0;
+                          next[idx].totalCost = Math.round(q * u);
+                        } else {
+                          next[idx].particulars = "";
+                        }
+                        setBudgetItems(next);
+                      }}
+                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    >
+                      {SMART_ITEM_PRESETS.BUDGET.map((p) => (
+                        <option key={p.label} value={p.label}>
+                          {p.label} {p.defaultPrice ? `(Rs.${p.defaultPrice})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={b.particulars}
+                      onChange={(e) => {
+                        const next = [...budgetItems];
+                        next[idx].particulars = e.target.value;
+                        setBudgetItems(next);
+                      }}
+                      placeholder="Particulars / Item Name"
+                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={b.quantity}
+                      onChange={(e) => {
+                        const next = [...budgetItems];
+                        next[idx].quantity = e.target.value;
+                        const q = parseFloat(e.target.value.replace(/[^0-9.]/g, "")) || 1;
+                        const u =
+                          parseFloat(String(next[idx].unitPrice).replace(/[^0-9.]/g, "")) || 0;
+                        next[idx].totalCost = Math.round(q * u);
+                        setBudgetItems(next);
+                      }}
+                      placeholder="Qty (e.g. 25)"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={b.unitPrice}
+                      onChange={(e) => {
+                        const next = [...budgetItems];
+                        next[idx].unitPrice = e.target.value;
+                        const q =
+                          parseFloat(String(next[idx].quantity).replace(/[^0-9.]/g, "")) || 1;
+                        const u = parseFloat(e.target.value.replace(/[^0-9.]/g, "")) || 0;
+                        next[idx].totalCost = Math.round(q * u);
+                        setBudgetItems(next);
+                      }}
+                      placeholder="Unit Price (INR)"
+                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-2 min-w-0 sm:col-span-2 lg:col-span-2">
+                      <input
+                        type="number"
+                        value={b.totalCost}
+                        onChange={(e) => {
+                          const next = [...budgetItems];
+                          next[idx].totalCost = parseInt(e.target.value, 10) || 0;
+                          setBudgetItems(next);
+                        }}
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setBudgetItems(budgetItems.filter((_, i) => i !== idx))}
+                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        title="Remove item"
+                      >
+                        &times;
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* MODULE: REVENUE MODEL */}
+          {enabledSections.includes("REVENUE") && (
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    Module &bull; Revenue Model (Registration Fees &amp; Sponsorships)
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Estimated external funds or participant entry tickets offsetting the event budget.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRevenueItems([
+                      ...revenueItems,
+                      { slNo: revenueItems.length + 1, source: "Sponsorship", amountFormula: "50000", total: 50000 },
+                    ])
+                  }
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+                >
+                  + Add Revenue Source
+                </button>
+              </div>
+              <div className="space-y-2.5">
+                {revenueItems.map((r, idx) => (
+                  <div key={idx} className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-4 items-center">
+                    <input
+                      type="text"
+                      value={r.source}
+                      onChange={(e) => {
+                        const next = [...revenueItems];
+                        next[idx].source = e.target.value;
+                        setRevenueItems(next);
+                      }}
+                      placeholder="Source (e.g. Participants Registration)"
+                      className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
+                    />
+                    <input
+                      type="text"
+                      value={r.amountFormula}
+                      onChange={(e) => {
+                        const next = [...revenueItems];
+                        next[idx].amountFormula = e.target.value;
+                        setRevenueItems(next);
+                      }}
+                      placeholder="Formula (e.g. 200x1000)"
+                      className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="number"
+                        value={r.total}
+                        onChange={(e) => {
+                          const next = [...revenueItems];
+                          next[idx].total = parseInt(e.target.value, 10) || 0;
+                          setRevenueItems(next);
+                        }}
+                        placeholder="Total Rs."
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRevenueItems(revenueItems.filter((_, i) => i !== idx))}
+                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        title="Remove source"
+                      >
+                        &times;
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {!["BUDGET", "REVENUE"].some((section) => enabledSections.includes(section)) && <button className="office-button" type="button" onClick={() => goToBuilderStep(3)}>Choose budget sections</button>}
+            </section>
+            <section hidden={builderStep !== 3} className="min-w-0 space-y-4">
+              {/* LEVEL 1 DROPDOWN: ADD / MANAGE DOCUMENT SECTIONS */}
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+            <label
+              htmlFor="section-module-dropdown"
+              className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500"
+            >
+              Proposal sections
+            </label>
+            <p className="mt-1 text-xs text-zinc-500">
+              Choose the sections and department requirements to include in your proposal.
+            </p>
+
+            <div className="mt-3 flex flex-col gap-2.5 sm:flex-row">
+              <select
+                id="section-module-dropdown"
+                aria-label="Select Document Section to Add"
+                value={selectedSectionDropdown}
+                onChange={(e) => setSelectedSectionDropdown(e.target.value)}
+                className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
+              >
+                {SECTION_MODULES.map((mod) => (
+                  <option key={mod.key} value={mod.key}>
+                    {enabledSections.includes(mod.key) ? "[Active] " : "+ [Add] "}
+                    {mod.label} — {mod.description}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleAddSectionFromDropdown}
+                className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                + Add Selected Section
+              </button>
+            </div>
+
+            {/* Active Section Pills */}
+            <div className="mt-3.5 flex flex-wrap gap-1.5">
+              {SECTION_MODULES.map((mod) => {
+                const active = enabledSections.includes(mod.key);
+                return (
+                  <button
+                    key={mod.key}
+                    type="button"
+                    onClick={() =>
+                      active
+                        ? handleRemoveSection(mod.key)
+                        : setEnabledSections((prev) => [...prev, mod.key])
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? "border-zinc-900 bg-zinc-900 text-white"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900"
+                    }`}
+                  >
+                    <span>{active ? "✓" : "+"}</span>
+                    <span>{mod.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {/* MODULE: VENUE REQUIREMENTS (Maps to VENUE Department Mail) */}
           {enabledSections.includes("VENUE") && (
@@ -2617,361 +2560,6 @@ export default function StudentEventProposals({
               </div>
             </div>
           )}
-
-          {/* MODULE: BUDGET BREAKDOWN TABLE */}
-          {enabledSections.includes("BUDGET") && (
-            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
-                <div>
-                  <h3 className="text-sm font-semibold text-zinc-900 flex flex-wrap items-center gap-2">
-                    <span>Module &bull; Budget Breakdown Table</span>
-                    <span className="rounded-md border border-zinc-200/80 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
-                      Auto-Calculates INR Words &amp; Finance Mail
-                    </span>
-                  </h3>
-                  <p className="text-xs text-zinc-500 mt-1">
-                    Total:{" "}
-                    <strong className="font-mono tabular-nums text-zinc-900 font-semibold">
-                      Rs. {formatIndianCurrency(computedBudgetTotal)}/-
-                    </strong>{" "}
-                    ({computedBudgetWords})
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setBudgetItems([
-                      ...budgetItems,
-                      {
-                        slNo: budgetItems.length + 1,
-                        particulars: "Standee (5ft x 2ft)",
-                        quantity: "1",
-                        unitPrice: "300",
-                        totalCost: 300,
-                        category: "FINANCE",
-                      },
-                    ])
-                  }
-                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
-                >
-                  + Add Budget Item
-                </button>
-              </div>
-
-              <div className="space-y-2.5">
-                {budgetItems.map((b, idx) => (
-                  <div
-                    key={idx}
-                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 items-center"
-                  >
-                    <select
-                      aria-label="Budget Item Preset"
-                      value={
-                        SMART_ITEM_PRESETS.BUDGET.some((p) => p.label === b.particulars)
-                          ? b.particulars
-                          : "Custom Budget Item..."
-                      }
-                      onChange={(e) => {
-                        const next = [...budgetItems];
-                        const preset = SMART_ITEM_PRESETS.BUDGET.find(
-                          (p) => p.label === e.target.value
-                        );
-                        if (preset && preset.label !== "Custom Budget Item...") {
-                          next[idx].particulars = preset.label;
-                          next[idx].unitPrice = preset.defaultPrice;
-                          const q = parseFloat(String(next[idx].quantity).replace(/[^0-9.]/g, "")) || 1;
-                          const u = parseFloat(preset.defaultPrice) || 0;
-                          next[idx].totalCost = Math.round(q * u);
-                        } else {
-                          next[idx].particulars = "";
-                        }
-                        setBudgetItems(next);
-                      }}
-                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    >
-                      {SMART_ITEM_PRESETS.BUDGET.map((p) => (
-                        <option key={p.label} value={p.label}>
-                          {p.label} {p.defaultPrice ? `(Rs.${p.defaultPrice})` : ""}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={b.particulars}
-                      onChange={(e) => {
-                        const next = [...budgetItems];
-                        next[idx].particulars = e.target.value;
-                        setBudgetItems(next);
-                      }}
-                      placeholder="Particulars / Item Name"
-                      className="min-w-0 w-full lg:col-span-3 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={b.quantity}
-                      onChange={(e) => {
-                        const next = [...budgetItems];
-                        next[idx].quantity = e.target.value;
-                        const q = parseFloat(e.target.value.replace(/[^0-9.]/g, "")) || 1;
-                        const u =
-                          parseFloat(String(next[idx].unitPrice).replace(/[^0-9.]/g, "")) || 0;
-                        next[idx].totalCost = Math.round(q * u);
-                        setBudgetItems(next);
-                      }}
-                      placeholder="Qty (e.g. 25)"
-                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={b.unitPrice}
-                      onChange={(e) => {
-                        const next = [...budgetItems];
-                        next[idx].unitPrice = e.target.value;
-                        const q =
-                          parseFloat(String(next[idx].quantity).replace(/[^0-9.]/g, "")) || 1;
-                        const u = parseFloat(e.target.value.replace(/[^0-9.]/g, "")) || 0;
-                        next[idx].totalCost = Math.round(q * u);
-                        setBudgetItems(next);
-                      }}
-                      placeholder="Unit Price (INR)"
-                      className="min-w-0 w-full lg:col-span-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                    <div className="flex items-center gap-2 min-w-0 sm:col-span-2 lg:col-span-2">
-                      <input
-                        type="number"
-                        value={b.totalCost}
-                        onChange={(e) => {
-                          const next = [...budgetItems];
-                          next[idx].totalCost = parseInt(e.target.value, 10) || 0;
-                          setBudgetItems(next);
-                        }}
-                        className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setBudgetItems(budgetItems.filter((_, i) => i !== idx))}
-                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                        title="Remove item"
-                      >
-                        &times;
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* MODULE: REVENUE MODEL */}
-          {enabledSections.includes("REVENUE") && (
-            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
-                <div>
-                  <h3 className="text-sm font-semibold text-zinc-900">
-                    Module &bull; Revenue Model (Registration Fees &amp; Sponsorships)
-                  </h3>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    Estimated external funds or participant entry tickets offsetting the event budget.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRevenueItems([
-                      ...revenueItems,
-                      { slNo: revenueItems.length + 1, source: "Sponsorship", amountFormula: "50000", total: 50000 },
-                    ])
-                  }
-                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
-                >
-                  + Add Revenue Source
-                </button>
-              </div>
-              <div className="space-y-2.5">
-                {revenueItems.map((r, idx) => (
-                  <div key={idx} className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-4 items-center">
-                    <input
-                      type="text"
-                      value={r.source}
-                      onChange={(e) => {
-                        const next = [...revenueItems];
-                        next[idx].source = e.target.value;
-                        setRevenueItems(next);
-                      }}
-                      placeholder="Source (e.g. Participants Registration)"
-                      className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
-                    />
-                    <input
-                      type="text"
-                      value={r.amountFormula}
-                      onChange={(e) => {
-                        const next = [...revenueItems];
-                        next[idx].amountFormula = e.target.value;
-                        setRevenueItems(next);
-                      }}
-                      placeholder="Formula (e.g. 200x1000)"
-                      className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    />
-                    <div className="flex items-center gap-2 min-w-0">
-                      <input
-                        type="number"
-                        value={r.total}
-                        onChange={(e) => {
-                          const next = [...revenueItems];
-                          next[idx].total = parseInt(e.target.value, 10) || 0;
-                          setRevenueItems(next);
-                        }}
-                        placeholder="Total Rs."
-                        className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setRevenueItems(revenueItems.filter((_, i) => i !== idx))}
-                        className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                        title="Remove source"
-                      >
-                        &times;
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* MODULE: SPEAKER / GUEST DETAILS */}
-          {enabledSections.includes("SPEAKER") && (
-            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
-              <div className="pb-2 border-b border-zinc-100">
-                <h3 className="text-sm font-semibold text-zinc-900">
-                  Module &bull; Speaker / Guest Profile &amp; Fee Breakdown
-                </h3>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Guest background and point-of-contact details for institutional hospitality &amp; honorarium coordination.
-                </p>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <input
-                  type="text"
-                  value={speakerDetails.name}
-                  onChange={(e) => setSpeakerDetails({ ...speakerDetails, name: e.target.value })}
-                  placeholder="Speaker Name (e.g. Rajat Sood)"
-                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={speakerDetails.title}
-                  onChange={(e) => setSpeakerDetails({ ...speakerDetails, title: e.target.value })}
-                  placeholder="Title / Credentials"
-                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={speakerDetails.managerContact}
-                  onChange={(e) =>
-                    setSpeakerDetails({ ...speakerDetails, managerContact: e.target.value })
-                  }
-                  placeholder="Manager Contact Info"
-                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                />
-              </div>
-              <textarea
-                rows={2}
-                value={speakerDetails.bio}
-                onChange={(e) => setSpeakerDetails({ ...speakerDetails, bio: e.target.value })}
-                placeholder="Speaker biography & achievements..."
-                className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white p-3 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-            </div>
-          )}
-
-          {/* MANUAL SIGNATORY BLOCK BUILDER */}
-          <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
-              <div>
-                <h3 className="text-sm font-semibold text-zinc-900">
-                  Physical Signatory Blocks on Printed Document
-                </h3>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Add, remove, or customize the signature placeholders printed on the Notesheet (Page 1) and Proposal Footer.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setSignatories([
-                    ...signatories,
-                    {
-                      roleTitle: "Associate Dean, KSAC",
-                      name: "",
-                      designation: "Associate Dean, KSAC",
-                      location: "FOOTER",
-                    },
-                  ])
-                }
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
-              >
-                + Add Signatory Block
-              </button>
-            </div>
-
-            <div className="space-y-2.5">
-              {signatories.map((sig, idx) => (
-                <div
-                  key={idx}
-                  className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-4 items-center"
-                >
-                  <input
-                    type="text"
-                    value={sig.name}
-                    onChange={(e) => {
-                      const next = [...signatories];
-                      next[idx].name = e.target.value;
-                      setSignatories(next);
-                    }}
-                    placeholder="Optional Name (e.g. Dr. Ajit Kumar Pasayat)"
-                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={sig.designation}
-                    onChange={(e) => {
-                      const next = [...signatories];
-                      next[idx].designation = e.target.value;
-                      next[idx].roleTitle = e.target.value;
-                      setSignatories(next);
-                    }}
-                    placeholder="Designation (e.g. FIC, FED KIIT / Registrar)"
-                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
-                  />
-                  <div className="flex items-center gap-2 min-w-0">
-                    <select
-                      aria-label="Signatory Placement"
-                      value={sig.location}
-                      onChange={(e) => {
-                        const next = [...signatories];
-                        next[idx].location = e.target.value;
-                        setSignatories(next);
-                      }}
-                      className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-                    >
-                      <option value="FOOTER">Proposal Footer</option>
-                      <option value="NOTESHEET">Page 1 Notesheet</option>
-                      <option value="BOTH">Both Pages</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setSignatories(signatories.filter((_, i) => i !== idx))}
-                      className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                      title="Remove block"
-                    >
-                      &times;
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
 
           {/* ==================== MODULE: SECURITY & CROWD MANAGEMENT REQUIREMENTS ==================== */}
           {enabledSections.includes("SECURITY") && (
@@ -3590,38 +3178,177 @@ export default function StudentEventProposals({
               </div>
             </div>
           </div>
+            </section>
+            <section hidden={builderStep !== 4} className="min-w-0 space-y-4">
+              <div className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 sm:p-5">
+                <h3 className="text-lg font-semibold tracking-tight">{eventName || "Untitled proposal"}</h3>
+                <p className="text-sm text-zinc-600">{society} · {venueCampus}</p>
+                <p className="font-mono text-sm tabular-nums">{startDate}{endDate && endDate !== startDate ? " to " + endDate : ""}</p>
+                {(!eventName.trim() || !background.trim()) && (
+                  <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-700">
+                    <span>Complete the event name and background before submitting.</span>
+                    <button type="button" className="office-button" onClick={() => goToBuilderStep(0, !eventName.trim() ? "proposal-event-name" : "proposal-background")}>Event details</button>
+                  </div>
+                )}
+              </div>
+              {/* Institutional Approval Track Selector */}
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-700">
+                    Review track
+                  </span>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Select Standard Review Track for regular scheduling, or Expedited Executive Clearance for time-sensitive events requiring direct Dean review.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setApprovalTrack("STANDARD")} aria-pressed={approvalTrack === "STANDARD"}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    approvalTrack === "STANDARD"
+                      ? "bg-zinc-900 border-zinc-900 text-white"
+                      : "bg-white border-zinc-200/80 text-zinc-800 hover:bg-zinc-100"
+                  }`}
+                >
+                  <div className="font-semibold">Standard Review Track</div>
+                  <div className={`text-[11px] mt-0.5 ${approvalTrack === "STANDARD" ? "text-zinc-300" : "text-zinc-500"}`}>
+                    Society Lead &rarr; Assigned FIC Review &rarr; Dean KSAC Sanction
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setApprovalTrack("EXPEDITED")} aria-pressed={approvalTrack === "EXPEDITED"}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    approvalTrack === "EXPEDITED"
+                      ? "bg-zinc-900 border-zinc-900 text-white"
+                      : "bg-white border-zinc-200/80 text-zinc-800 hover:bg-zinc-100"
+                  }`}
+                >
+                  <div className="font-semibold">Expedited Executive Clearance</div>
+                  <div className={`text-[11px] mt-0.5 ${approvalTrack === "EXPEDITED" ? "text-zinc-300" : "text-zinc-500"}`}>
+                    Urgent timeline: eligible for immediate Dean KSAC fast-track sanction
+                  </div>
+                </button>
+              </div>
+              {approvalTrack === "EXPEDITED" && (
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                    Expedited Clearance Justification (Optional Note for Dean KSAC)
+                  </label>
+                  <input
+                    type="text"
+                    value={expeditedReason}
+                    onChange={(e) => setExpeditedReason(e.target.value)}
+                    placeholder="e.g. Urgent institutional deadline / external guest confirmation within 48 hours"
+                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
 
-          {/* SUBMIT / SAVE ACTIONS */}
-          <div className="flex flex-wrap items-center justify-end gap-2.5 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedProposal(buildLiveProposalSnapshot());
-                setPreviewReturnMode("builder");
-                setViewMode("preview");
-              }}
-              className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
-            >
-              Preview Formal Document (A4)
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSaveOrSubmit(true)}
-              className="rounded-lg border border-zinc-200 bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-200 disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              Save as Draft
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSaveOrSubmit(false)}
-              className="rounded-lg bg-zinc-900 px-5 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              {saving
-                ? "Submitting to Dean KSAC..."
-                : "Submit Event Proposal"}
-            </button>
+            {/* MANUAL SIGNATORY BLOCK BUILDER */}
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-900">
+                  Physical Signatory Blocks on Printed Document
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Add, remove, or customize the signature placeholders printed on the Notesheet (Page 1) and Proposal Footer.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setSignatories([
+                    ...signatories,
+                    {
+                      roleTitle: "Associate Dean, KSAC",
+                      name: "",
+                      designation: "Associate Dean, KSAC",
+                      location: "FOOTER",
+                    },
+                  ])
+                }
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+              >
+                + Add Signatory Block
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {signatories.map((sig, idx) => (
+                <div
+                  key={idx}
+                  className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 grid-cols-1 sm:grid-cols-4 items-center"
+                >
+                  <input
+                    type="text"
+                    value={sig.name}
+                    onChange={(e) => {
+                      const next = [...signatories];
+                      next[idx].name = e.target.value;
+                      setSignatories(next);
+                    }}
+                    placeholder="Optional Name (e.g. Dr. Ajit Kumar Pasayat)"
+                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={sig.designation}
+                    onChange={(e) => {
+                      const next = [...signatories];
+                      next[idx].designation = e.target.value;
+                      next[idx].roleTitle = e.target.value;
+                      setSignatories(next);
+                    }}
+                    placeholder="Designation (e.g. FIC, FED KIIT / Registrar)"
+                    className="min-w-0 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
+                  />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <select
+                      aria-label="Signatory Placement"
+                      value={sig.location}
+                      onChange={(e) => {
+                        const next = [...signatories];
+                        next[idx].location = e.target.value;
+                        setSignatories(next);
+                      }}
+                      className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                    >
+                      <option value="FOOTER">Proposal Footer</option>
+                      <option value="NOTESHEET">Page 1 Notesheet</option>
+                      <option value="BOTH">Both Pages</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setSignatories(signatories.filter((_, i) => i !== idx))}
+                      className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                      title="Remove block"
+                    >
+                      &times;
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+            </section>
+            <footer className="office-builder-actions flex flex-wrap items-center justify-end gap-2 rounded-lg border border-zinc-200 bg-white p-2.5">
+              {builderStep > 0 && <button type="button" className="office-button me-auto" onClick={() => goToBuilderStep(builderStep - 1)}>Back</button>}
+              <button type="button" className="office-button" disabled={saving} onClick={() => void handleSaveOrSubmit(true)}>{saving ? "Saving…" : "Save draft"}</button>
+              {builderStep < builderSections.length - 1 ? (
+                <button type="button" className="office-button office-button-primary" onClick={() => goToBuilderStep(builderStep + 1)}>Continue →</button>
+              ) : (
+                <>
+                  <button type="button" className="office-button" onClick={() => { setSelectedProposal(buildLiveProposalSnapshot()); setPreviewReturnMode("builder"); setViewMode("preview"); }}>Preview A4</button>
+                  <button type="button" className="office-button office-button-primary" disabled={saving} onClick={() => void handleSaveOrSubmit(false)}>Submit proposal</button>
+                </>
+              )}
+            </footer>
           </div>
         </div>
       )}

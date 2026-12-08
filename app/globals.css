@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, blinkmacsystemfont, "Segoe UI", roboto, "Helvetica Neue", arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+@theme inline {
+  --font-sans: var(--instrument-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--geist-mono), ui-monospace, Consolas, monospace;
 }
 
 @layer base {
@@ -11,6 +11,12 @@
     --sab: env(safe-area-inset-bottom, 0px);
     --sal: env(safe-area-inset-left, 0px);
     --sar: env(safe-area-inset-right, 0px);
+    --office-forest: #073829;
+    --office-green: #0c6141;
+    --office-lime: #dcec9d;
+    --office-signal: #f1dc55;
+    --office-border: #e2e5dd;
+    --office-wash: #f7f8f4;
   }
 
   html {
@@ -20,8 +26,9 @@
   }
 
   body {
-    @apply text-zinc-900 antialiased font-sans transition-colors duration-300 bg-zinc-50;
-    min-height: 100vh;
+    @apply text-zinc-900 antialiased font-sans;
+    background: var(--office-wash);
+    min-height: 100dvh;
     padding-top: var(--sat);
     padding-bottom: var(--sab);
   }
@@ -29,17 +36,187 @@
   ::selection {
     @apply bg-zinc-900 text-white;
   }
+
+  :where(a, button, summary, input, select, textarea):focus-visible {
+    outline: 2px solid var(--office-green);
+    outline-offset: 3px;
+  }
+
+  :where(input, select, textarea, fieldset) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
 }
 
 @layer components {
-  /* KSAC Gatepass Floating Island Navigation Geometry with Minimalist Surfaces */
-  .floating-nav-container {
-    @apply relative z-30 w-full flex justify-center px-4 sm:px-6 lg:px-8 pt-3 sm:pt-5 md:pt-6;
+  .office-shell {
+    width: 100%;
+    max-width: 84rem;
+    margin-inline: auto;
+    padding-inline: max(clamp(0.875rem, 3vw, 2rem), var(--sal)) max(clamp(0.875rem, 3vw, 2rem), var(--sar));
   }
 
-  .floating-nav {
-    @apply w-full max-w-7xl rounded-2xl lg:rounded-3xl px-3.5 sm:px-5 lg:px-7 py-2.5 lg:py-0 lg:min-h-[68px] flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-4 transition-all duration-300 overflow-hidden;
-    @apply bg-white/95 backdrop-blur-md border border-zinc-200/80 shadow-sm;
+  .office-masthead {
+    isolation: isolate;
+    position: relative;
+    overflow: clip;
+    padding: clamp(1.35rem, 4.2vw, 3rem) clamp(1rem, 4vw, 3rem);
+    background: var(--office-forest);
+    color: white;
+  }
+
+  .office-masthead-copy {
+    position: relative;
+    max-width: min(44rem, 82%);
+    overflow-wrap: anywhere;
+  }
+
+  .office-masthead-title {
+    margin-block-start: 0.45rem;
+    font-size: clamp(2rem, 5.4vw, 4rem);
+    font-weight: 600;
+    letter-spacing: -0.052em;
+    line-height: 1.04;
+  }
+
+  .office-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: #e1ebdc;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .office-eyebrow::before {
+    content: "";
+    flex: 0 0 0.4375rem;
+    width: 0.4375rem;
+    height: 0.4375rem;
+    background: var(--office-signal);
+  }
+
+  .office-facets {
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 0 auto;
+    inline-size: 40%;
+    pointer-events: none;
+  }
+
+  .office-facets > span { position: absolute; inset: 0; }
+  .office-facets > span:nth-child(1) { background: #124e36; clip-path: polygon(8% 100%, 53% 0, 100% 0, 100% 100%); }
+  .office-facets > span:nth-child(2) { background: #17764a; clip-path: polygon(39% 100%, 82% 0, 100% 0, 100% 63%, 76% 100%); }
+  .office-facets > span:nth-child(3) { background: #8cbf55; clip-path: polygon(77% 100%, 100% 50%, 100% 100%); }
+  .office-facets > span:nth-child(4) { background: var(--office-signal); clip-path: polygon(93% 9%, 100% 0, 100% 24%); }
+
+  .office-button {
+    @apply inline-flex max-w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-center text-sm font-medium text-zinc-800 transition-colors hover:bg-zinc-50 disabled:opacity-50;
+    min-height: 2.0625rem;
+  }
+
+  .office-button-primary {
+    @apply border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800;
+  }
+
+  .office-field {
+    @apply w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-base text-zinc-900 placeholder:text-zinc-500;
+    min-height: 2.75rem;
+  }
+
+  .office-tab {
+    @apply inline-flex max-w-full cursor-pointer items-center rounded-md px-2.5 py-1 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900;
+    min-height: 2.0625rem;
+  }
+
+  .office-tab[aria-current="page"],
+  .office-tab[aria-pressed="true"] {
+    background: #edf0e8;
+    color: var(--color-zinc-900);
+  }
+
+  .office-status-attention {
+    background: #fff2c0;
+    color: #534500;
+    border-color: #f3e3a3;
+  }
+
+  .office-workflow :where(h2, h3, h4, p, dd, td, a, button) {
+    overflow-wrap: anywhere;
+  }
+
+  main:has(.office-builder) > .office-dashboard-masthead {
+    display: none;
+  }
+
+  .office-hub-link {
+    @apply flex min-h-9 cursor-pointer items-center gap-2.5 rounded-md border border-transparent border-l-2 px-2 py-1 text-left text-sm font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900;
+  }
+
+  .office-hub-link[aria-current="page"] {
+    border-left-color: #89af4b;
+    background: #eef2e7;
+    color: var(--color-zinc-900);
+  }
+
+  .office-hub-masthead {
+    padding-block: clamp(1.15rem, 3vw, 2rem);
+  }
+
+  .office-hub-masthead .office-masthead-title {
+    font-size: clamp(2.1rem, 5vw, 3.65rem);
+  }
+
+  .office-proposal-ledger {
+    container-type: inline-size;
+  }
+
+  .office-proposal-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  }
+
+  .office-proposal-columns > :first-child,
+  .office-proposal-action {
+    grid-column: 1 / -1;
+  }
+
+  .office-proposal-column-labels {
+    display: none;
+  }
+
+  @container (min-width: 36rem) {
+    .office-proposal-columns {
+      grid-template-columns: minmax(0, 1.8fr) minmax(6rem, 0.85fr) minmax(4.5rem, 0.65fr) minmax(6.5rem, 0.8fr);
+    }
+
+    .office-proposal-columns > :first-child,
+    .office-proposal-action {
+      grid-column: auto;
+    }
+
+    .office-proposal-column-labels {
+      display: grid;
+      gap: 0.625rem;
+    }
+
+    .office-proposal-budget-label {
+      display: none;
+    }
+
+    .office-proposal-action {
+      justify-self: end;
+    }
+  }
+
+  @media (max-width: 639px) {
+    .office-facets { inline-size: 29%; }
+    .office-masthead-copy { max-width: 85%; }
+  }
+
+  @media (pointer: coarse) {
+    .office-button, .office-tab { min-height: 2.75rem; }
   }
 
   /* Adaptive entrance animations (opacity-only so fixed/sticky descendants keep viewport stacking) */
@@ -96,6 +273,46 @@
   .touch-btn {
     min-height: 44px;
     touch-action: manipulation;
+  }
+}
+
+@media (pointer: coarse) {
+  .office-workflow :where(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+    font-size: max(1rem, 1em);
+  }
+
+  .office-builder-actions .office-button {
+    position: relative;
+    isolation: isolate;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .office-builder-actions .office-button::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 4px 0;
+    border: 1px solid var(--office-border);
+    border-radius: inherit;
+    background: white;
+  }
+
+  .office-builder-actions .office-button-primary::before {
+    border-color: var(--color-zinc-900);
+    background: var(--color-zinc-900);
+  }
+}
+
+@media (min-height: 44rem) {
+  .office-builder-actions {
+    position: sticky;
+    z-index: 10;
+    bottom: max(0.5rem, var(--sab));
+  }
+
+  .office-builder :where(input, textarea, select):focus {
+    scroll-margin-block-end: 6rem;
   }
 }
 

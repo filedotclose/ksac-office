@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { formatIndianCurrency, numberToIndianRupeeWords } from "@/lib/eventProposalPresets";
 import {
   KIIT_LOGO_BASE64,
@@ -146,8 +146,21 @@ export default function EventProposalDocument({
   canPrint = true,
   onClose,
 }: EventProposalDocumentProps) {
-  const printContainerRef = useRef<HTMLDivElement>(null);
+  const previewViewport = useRef<HTMLDivElement>(null);
+  const [fullSizePreview, setFullSizePreview] = useState(false);
   const [useWideBannerHeader, setUseWideBannerHeader] = useState<boolean>(false);
+  const hasProposal = Boolean(proposal);
+
+  useEffect(() => {
+    const viewport = previewViewport.current;
+    if (!viewport) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const scale = Math.min(1, Math.max(0.1, entry.contentRect.width / 794));
+      viewport.style.setProperty("--notesheet-scale", String(scale));
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [hasProposal]);
 
   if (!proposal) return null;
 
@@ -442,11 +455,15 @@ export default function EventProposalDocument({
         }}
       />
 
-      <div className="w-full overflow-x-auto rounded-2xl border border-zinc-200/80 bg-zinc-200/70 p-3 sm:p-6 print:overflow-visible print:border-none print:bg-transparent print:p-0">
+      <div className="mb-2 flex justify-end print:hidden">
+        <button type="button" className="office-button" aria-pressed={fullSizePreview} onClick={() => setFullSizePreview((value) => !value)}>
+          {fullSizePreview ? "Fit to width" : "View full size"}
+        </button>
+      </div>
+      <div ref={previewViewport} className="w-full min-w-0 overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-100 p-2 sm:p-4 print:overflow-visible print:border-none print:bg-transparent print:p-0">
         <div
           id="ksac-printable-document"
-          ref={printContainerRef}
-          className="ksac-doc-surface mx-auto min-w-[720px] max-w-[794px] print:min-w-0 print:w-full print:max-w-none"
+          className={`ksac-doc-surface mx-auto w-[794px] print:w-full ${fullSizePreview ? "" : "[zoom:var(--notesheet-scale,1)] print:[zoom:1]"}`}
         >
         {(() => {
           const headerNode = useWideBannerHeader ? (

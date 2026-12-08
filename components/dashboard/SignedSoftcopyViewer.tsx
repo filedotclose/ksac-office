@@ -65,7 +65,7 @@ export default function SignedSoftcopyViewer({
   mimeType,
   title,
   subtitle,
-  heightClass = "h-[650px]",
+  heightClass = "h-[min(650px,65dvh)]",
   actionSlot,
   onClose,
 }: SignedSoftcopyViewerProps) {
@@ -86,10 +86,10 @@ export default function SignedSoftcopyViewer({
   const activeSrc = blobUrl || dataUrl;
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h4 className="text-sm font-semibold tracking-tight text-zinc-900 truncate">
+          <h4 className="text-sm font-semibold tracking-tight text-zinc-900">
             {title || `Document: ${fileName}`}
           </h4>
           {subtitle && <p className="text-xs text-zinc-500 mt-0.5">{subtitle}</p>}
@@ -101,7 +101,7 @@ export default function SignedSoftcopyViewer({
               href={activeSrc}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
+              className="office-button"
             >
               Open in New Tab
             </a>
@@ -109,7 +109,7 @@ export default function SignedSoftcopyViewer({
           <a
             href={activeSrc || dataUrl}
             download={fileName}
-            className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
+            className="office-button"
           >
             Download Copy
           </a>
@@ -118,7 +118,7 @@ export default function SignedSoftcopyViewer({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+              className="office-button"
             >
               Close
             </button>
@@ -132,7 +132,7 @@ export default function SignedSoftcopyViewer({
         </div>
       ) : isPdf ? (
         <div className={`${heightClass} w-full overflow-hidden rounded-xl border border-zinc-200 bg-zinc-100`}>
-          <iframe title={fileName} src={activeSrc} className="h-full w-full border-0 bg-white" />
+          <iframe title={fileName} src={`${activeSrc.split("#")[0]}#view=FitH`} className="h-full w-full border-0 bg-white" />
         </div>
       ) : isImage ? (
         <div className="flex justify-center rounded-xl border border-zinc-200 bg-zinc-50 p-4">
@@ -140,7 +140,7 @@ export default function SignedSoftcopyViewer({
           <img
             src={activeSrc}
             alt={fileName}
-            className="max-h-[700px] w-auto rounded-lg border border-zinc-200 bg-white object-contain"
+            className="max-h-[min(700px,70dvh)] max-w-full w-auto rounded-lg border border-zinc-200 bg-white object-contain"
           />
         </div>
       ) : (

@@ -1,5 +1,20 @@
 import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
+
+const instrumentSans = localFont({
+  src: "./fonts/instrument-sans.ttf",
+  weight: "400 700",
+  variable: "--instrument-sans",
+  display: "swap",
+});
+
+const geistMono = localFont({
+  src: "./fonts/geist-mono.woff2",
+  weight: "100 900",
+  variable: "--geist-mono",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "KSAC Office & Proposals | KIIT Student Activity Centre",
@@ -14,8 +29,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#047857" },
-    { media: "(prefers-color-scheme: dark)", color: "#022c22" },
+    { media: "(prefers-color-scheme: light)", color: "#073829" },
+    { media: "(prefers-color-scheme: dark)", color: "#073829" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -30,8 +45,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className="min-h-screen overscroll-none touch-manipulation">
+    <html lang="en" className={`${instrumentSans.variable} ${geistMono.variable}`}>
+      <body className="min-h-screen touch-manipulation">
         {children}
       </body>
     </html>

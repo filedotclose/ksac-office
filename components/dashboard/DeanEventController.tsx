@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import OfficeDialog from "@/components/OfficeDialog";
 import { IUser } from "@/types/user";
 import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
 import {
@@ -10,23 +11,63 @@ import {
   getDefaultAttachmentIdsForDept,
   buildDepartmentMailHtmlWithNote,
   isProposalLockedFromEditing,
+  isDocumentApprovedForPrint,
   canArchiveProposal,
 } from "@/lib/eventProposalPresets";
 import EventProposalDocument from "./EventProposalDocument";
 import SignedSoftcopyViewer from "./SignedSoftcopyViewer";
 
+export type DeanSection = "proposals" | "rough_requests" | "budget_table" | "society_files" | "directory";
+
 interface DeanEventControllerProps {
   user?: IUser;
+  section: DeanSection;
+  onSectionChange: (section: DeanSection) => void;
   readOnlyPlanMode?: boolean;
   onEditProposal?: (proposal: any) => void;
 }
 
+const monthLabel = new Intl.DateTimeFormat("en-IN", { month: "short", timeZone: "UTC" });
+const reviewDate = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+
+function formatReviewDate(value?: string) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : reviewDate.format(date);
+}
+
+function ReviewProgress({ proposal }: { proposal: { createdAt?: string; approvedAt?: string; status?: string; ficApproval?: { status?: string; approvedAt?: string }; deanApproval?: { approvedAt?: string } } }) {
+  const facultyEndorsed = Boolean(proposal.ficApproval?.approvedAt) || proposal.ficApproval?.status === "APPROVED";
+  const deanApproved = isDocumentApprovedForPrint(proposal.status);
+  const submitted = proposal.status !== "DRAFT";
+  const steps = [
+    { title: submitted ? "Submitted" : "Draft", date: submitted ? formatReviewDate(proposal.createdAt) : null, complete: submitted },
+    { title: facultyEndorsed ? "Faculty endorsed" : "Faculty review", date: formatReviewDate(proposal.ficApproval?.approvedAt), complete: facultyEndorsed },
+    { title: deanApproved ? "Dean approved" : proposal.status === "REJECTED" ? "Rejected" : "Dean review", date: formatReviewDate(proposal.deanApproval?.approvedAt || proposal.approvedAt), complete: deanApproved },
+  ];
+  return (
+    <section aria-label="Review progress">
+      <h3 className="text-sm font-semibold">Review progress</h3>
+      <ol className="mt-3 grid grid-cols-3 gap-2">
+        {steps.map(({ title, date, complete }) => (
+          <li key={title} className="min-w-0 border-t border-zinc-200 pt-2">
+            <span className={"mb-1 block size-2 rounded-full " + (complete ? "bg-emerald-700" : "border border-zinc-400 bg-white")} aria-hidden="true" />
+            <span className="block text-xs font-medium">{title}</span>
+            {date && <span className="block font-mono text-[11px] tabular-nums text-zinc-600">{date}</span>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 export default function DeanEventController({
   user,
+  section: subTab,
+  onSectionChange,
   readOnlyPlanMode = false,
   onEditProposal,
 }: DeanEventControllerProps) {
-  const [subTab, setSubTab] = useState<"proposals" | "rough_requests" | "budget_table" | "society_files" | "directory">("proposals");
   const [roughRequests, setRoughRequests] = useState<any[]>([]);
   const [budgets, setBudgets] = useState<any[]>([]);
   const [totalSanctioned, setTotalSanctioned] = useState<number>(0);
@@ -44,6 +85,10 @@ export default function DeanEventController({
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Active Proposal Modal / Drawer state
+  const queueOpener = useRef<HTMLElement | null>(null);
+  const queueScroll = useRef(0);
+  const detailHeading = useRef<HTMLHeadingElement | null>(null);
+  const [decision, setDecision] = useState<"APPROVE" | "REJECT" | null>(null);
   const [activeProposal, setActiveProposal] = useState<any | null>(null);
   const [detailMode, setDetailMode] = useState<"overview" | "document" | "mails" | "signatories" | "softcopy">("overview");
   const [selectedMailIdx, setSelectedMailIdx] = useState<number>(0);
@@ -242,10 +287,23 @@ export default function DeanEventController({
   };
 
   const handleOpenProposal = (p: any, mode: "overview" | "document" | "mails" | "signatories" | "softcopy" = "overview") => {
+    queueOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    queueScroll.current = window.scrollY;
     setActiveProposal(p);
     setDetailMode(mode);
     setSelectedMailIdx(0);
     syncProposalEditorFields(p, 0);
+    requestAnimationFrame(() => {
+      detailHeading.current?.focus();
+    });
+  };
+
+  const returnToQueue = () => {
+    setActiveProposal(null);
+    requestAnimationFrame(() => {
+      queueOpener.current?.focus({ preventScroll: true });
+      window.scrollTo({ top: queueScroll.current, behavior: "instant" });
+    });
   };
 
   const buildUpdatedMailPayload = (currentMail: any) =>
@@ -587,7 +645,11 @@ export default function DeanEventController({
 
   const getStatusBadge = (status: string) => {
     switch (status) {
+      case "PENDING_DEAN":
+      case "SUBMITTED":
+        return "office-status-attention";
       case "APPROVED":
+      case "COMPLETED":
         return "bg-emerald-50 text-emerald-800 border-emerald-200/80";
       case "REJECTED":
         return "bg-red-50 text-red-700 border-red-200/80";
@@ -612,9 +674,9 @@ export default function DeanEventController({
   const getStatusLabel = (status: string) => {
     switch (status) {
       case "PENDING_FIC":
-        return "Awaiting FIC Review";
+        return "Pending faculty";
       case "PENDING_DEAN":
-        return "FIC Endorsed • Pending Dean";
+        return "Pending Dean";
       case "REVISION_REQUESTED_FIC":
         return "FIC Requested Revision";
       case "REVISION_REQUESTED_DEAN":
@@ -674,131 +736,10 @@ export default function DeanEventController({
     ["REVISION_REQUESTED", "REVISION_REQUESTED_FIC", "REVISION_REQUESTED_DEAN"].includes(p.status)
   ).length;
 
+  const queuePreview = filteredProposals.find((proposal) => ["PENDING_DEAN", "SUBMITTED"].includes(proposal.status)) ?? filteredProposals[0];
+
   return (
-    <div className="space-y-6">
-      {/* ==================== 1. MINIMALIST EXECUTIVE CONTROLLER HEADER ==================== */}
-      <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 sm:p-8 shadow-[0_1px_3px_0_rgba(0,0,0,0.02)] space-y-5">
-        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-md border border-zinc-200/80 bg-zinc-100 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-zinc-700">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-              {readOnlyPlanMode
-                ? "KSAC Admin Operations Center"
-                : deanWing === "TECHNICAL"
-                ? "Dean KSAC Authority Center • Technical Wing"
-                : deanWing === "NON_TECHNICAL"
-                ? "Dean KSAC Authority Center • Non-Technical Wing"
-                : "Dean KSAC Authority Center"}
-            </div>
-              <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-              <h2 className="text-2xl sm:text-3xl font-semibold text-zinc-900 tracking-tight">
-                {readOnlyPlanMode
-                  ? "KSAC Administration & Department Dispatch"
-                  : deanWing === "TECHNICAL"
-                  ? "Technical Wing — Event Approvals & Mailer"
-                  : deanWing === "NON_TECHNICAL"
-                  ? "Non-Technical Wing — Event Approvals & Mailer"
-                  : "Event Approvals & Department Dispatch"}
-              </h2>
-              {deanWing !== "ALL" && (
-                <span className="rounded-md bg-zinc-900 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-white">
-                  {deanWing === "TECHNICAL" ? "Technical Societies" : "Non-Technical Societies"}
-                </span>
-              )}
-              {user?.name && (
-                <span className="rounded-md border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700">
-                  Signed in as <strong className="font-semibold text-zinc-900">{user.name}</strong>
-                </span>
-              )}
-            </div>
-            <p className="mt-1 text-xs sm:text-sm text-zinc-500 max-w-2xl leading-relaxed">
-              {readOnlyPlanMode
-                ? "Monitor all society event proposals, dispatch official department requirement emails, manage the department directory, and inspect financial ledgers. Plan modifications and final approvals are reserved for Dean KSAC."
-                : "Review society event proposals, approve formal notesheets to unlock physical signatures, dispatch requirement emails to university departments, and archive verified softcopies."}
-            </p>
-          </div>
-        </div>
-
-        {/* Minimalist Segmented Sub-Navigation */}
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-zinc-100 p-1 border border-zinc-200/70">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveProposal(null);
-              setSubTab("proposals");
-            }}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-              subTab === "proposals"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <span>Event Proposals</span>
-            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({activeProposals.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveProposal(null);
-              setSubTab("rough_requests");
-            }}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-              subTab === "rough_requests"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <span>Rough Requests</span>
-            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({roughRequests.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveProposal(null);
-              setSubTab("budget_table");
-            }}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-              subTab === "budget_table"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <span>Budget Ledger</span>
-            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({budgets.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveProposal(null);
-              setSubTab("society_files");
-            }}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-              subTab === "society_files"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <span>Society Files</span>
-            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({societyFiles.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveProposal(null);
-              setSubTab("directory");
-            }}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-              subTab === "directory"
-                ? "bg-white text-zinc-900 shadow-xs"
-                : "text-zinc-600 hover:text-zinc-900"
-            }`}
-          >
-            <span>Department Directory</span>
-            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({departments.length})</span>
-          </button>
-        </div>
-      </div>
-
+    <div className="space-y-4">
       {/* Toast Alert */}
       {toast && (
         <div
@@ -823,342 +764,103 @@ export default function DeanEventController({
         </div>
       )}
 
-      {/* ==================== SUB-TAB 1: PROPOSALS CONTROLLER ==================== */}
-      {subTab === "proposals" && !activeProposal && (
-        <div className="space-y-5">
-          {/* Executive KPI Stats Cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-            <button
-              type="button"
-              onClick={() => setStatusFilter("ALL")}
-              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                statusFilter === "ALL"
-                  ? "border-zinc-900 bg-zinc-50/50 shadow-xs"
-                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Total Proposals
-                </span>
-              </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{activeProposals.length}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Active across societies</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStatusFilter("PENDING_REVIEW")}
-              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                statusFilter === "PENDING_REVIEW"
-                  ? "border-zinc-900 bg-zinc-50/50 shadow-xs"
-                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Awaiting Review
-                </span>
-                {pendingDeanCount > 0 && (
-                  <span className="rounded-md bg-zinc-100 border border-zinc-200 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700">
-                    {pendingDeanCount} Dean
-                  </span>
-                )}
-              </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{pendingCount}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">{pendingFicCount} at FIC &bull; {pendingDeanCount} at Dean</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStatusFilter("APPROVED")}
-              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                statusFilter === "APPROVED"
-                  ? "border-zinc-900 bg-zinc-50/50 shadow-xs"
-                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Approved &amp; Ready
-                </span>
-                <span className="w-2 h-2 rounded-full bg-emerald-600" />
-              </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{approvedCount}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">Print unlocked</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setStatusFilter("SIGNED_SOFTCOPY_SUBMITTED")}
-              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
-                statusFilter === "SIGNED_SOFTCOPY_SUBMITTED"
-                  ? "border-zinc-900 bg-zinc-50/50 shadow-xs"
-                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Softcopies
-                </span>
-              </div>
-              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{softcopyCount + completedCount}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5 font-mono tabular-nums">{archivedCount} archived</div>
-            </button>
-          </div>
-
-          {/* Filter Bar & Search Input */}
-          <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-3.5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
-              {[
-                { id: "ALL", label: `All (${activeProposals.length})` },
-                { id: "PENDING_DEAN", label: `Pending Dean (${pendingDeanCount})` },
-                { id: "PENDING_FIC", label: `At FIC (${pendingFicCount})` },
-                { id: "APPROVED", label: `Approved (${approvedCount})` },
-                { id: "SIGNED_SOFTCOPY_SUBMITTED", label: `Softcopy (${softcopyCount})` },
-                { id: "COMPLETED", label: `Completed (${completedCount})` },
-                { id: "REVISION", label: `Revision (${revisionCount})` },
-                { id: "ARCHIVED", label: `Archived (${archivedCount})` },
-              ].map((st) => (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => setStatusFilter(st.id)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                    statusFilter === st.id
-                      ? "bg-white text-zinc-900 shadow-xs"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  {st.label}
-                </button>
-              ))}
+      {subTab === "proposals" && (
+        <div className="grid min-w-0 items-start rounded-xl border border-zinc-200 bg-white lg:grid-cols-[minmax(14rem,0.8fr)_minmax(0,2fr)]">
+          <section className={(activeProposal ? "hidden lg:block " : "") + "min-w-0 rounded-xl bg-[#f7f8f4] p-3 sm:p-4 lg:rounded-r-none lg:border-r lg:border-zinc-200"} aria-label="Review queue">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-lg font-semibold tracking-tight">Review queue</h2>
+              <span className="font-mono text-xs tabular-nums text-zinc-600">{pendingCount} awaiting review</span>
             </div>
-
-            <div className="relative min-w-[240px]">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search event, society, or student..."
-                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
+            {deanWing !== "ALL" && <p className="mt-1 text-xs text-zinc-600">{deanWing === "TECHNICAL" ? "Technical societies" : "Non-technical societies"}</p>}
+            <div className="my-3 grid gap-2">
+              <select aria-label="Filter proposals by status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setActiveProposal(null); }} className="office-field min-h-9 py-1 text-sm">
+                {[
+                  ["ALL", "All active", activeProposals.length],
+                  ["PENDING_REVIEW", "Awaiting review", pendingCount],
+                  ["PENDING_DEAN", "Pending Dean", pendingDeanCount],
+                  ["PENDING_FIC", "Pending faculty", pendingFicCount],
+                  ["REVISION", "Revision requested", revisionCount],
+                  ["APPROVED", "Approved", approvedCount],
+                  ["SIGNED_SOFTCOPY_SUBMITTED", "Signed copy uploaded", softcopyCount],
+                  ["COMPLETED", "Completed", completedCount],
+                  ["ARCHIVED", "Archived", archivedCount],
+                ].map(([value, label, count]) => <option key={value} value={value}>{label} ({count})</option>)}
+              </select>
+              <input type="search" aria-label="Search proposals" placeholder="Search proposals" value={searchQuery} onChange={(event) => { setSearchQuery(event.target.value); setActiveProposal(null); }} className="office-field min-h-9 py-1 text-sm" />
             </div>
-          </div>
+            {loading && filteredProposals.length === 0 ? (
+              <p className="py-4 text-sm text-zinc-600" role="status">Loading proposals…</p>
+            ) : filteredProposals.length === 0 ? (
+              <p className="py-4 text-sm text-zinc-600">No proposals match these filters.</p>
+            ) : (
+              <ul className="divide-y divide-zinc-200">
+                {filteredProposals.map((proposal) => {
+                  const selected = (activeProposal || queuePreview)?._id === proposal._id;
+                  const eventDate = typeof proposal.startDate === "string" ? /^([0-9]{4})-([0-9]{2})-([0-9]{2})/.exec(proposal.startDate) : null;
+                  return (
+                    <li key={proposal._id}>
+                      <button type="button" aria-current={selected ? "true" : undefined} onClick={() => handleOpenProposal(proposal)} className={"grid w-full min-w-0 cursor-pointer grid-cols-[2.5rem_minmax(0,1fr)_auto] gap-2 rounded-md border p-2.5 text-left " + (selected ? "border-[#dce5d4] border-l-[#89af4b] bg-white" : "border-transparent hover:bg-white")}>
+                        <span className="border-r border-zinc-200 pr-2 text-center font-mono text-[10px] leading-tight tabular-nums text-[#123b29]">
+                          <span className="block text-lg font-semibold">{eventDate?.[3] ?? "—"}</span>
+                          {eventDate ? monthLabel.format(new Date(Date.UTC(2000, Number(eventDate[2]) - 1, 1))) : ""}
+                        </span>
+                        <span className="min-w-0 space-y-1">
+                          <strong className="block text-sm font-semibold leading-tight tracking-tight">{proposal.eventName || "Untitled proposal"}</strong>
+                          <span className="block text-xs text-zinc-600">{proposal.society}</span>
+                          <span className={"inline-flex rounded-sm border px-1.5 py-0.5 text-[11px] " + getStatusBadge(proposal.status)}>{getStatusLabel(proposal.status)}</span>
+                        </span>
+                        <span aria-hidden="true" className="text-sm text-zinc-500">›</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
 
-          {/* Proposals List Cards */}
-          {loading ? (
-            <div className="grid gap-4">
-              {[1, 2].map((n) => (
-                <div
-                  key={n}
-                  className="h-32 animate-pulse rounded-2xl border border-zinc-200/80 bg-white p-5"
-                />
-              ))}
-            </div>
-          ) : filteredProposals.length === 0 ? (
-            <div className="rounded-2xl border border-zinc-200/80 bg-white p-12 text-center shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
-              <h3 className="text-sm font-semibold text-zinc-900">No proposals match your selection</h3>
-              <p className="mt-1 text-xs text-zinc-500">
-                Try switching the status filter or clearing your search term.
-              </p>
-            </div>
-          ) : (
-            <div className="grid gap-3.5">
-              {filteredProposals.map((p) => {
-                const mails = p.departmentMails || [];
-                const sentCount = mails.filter((m: any) => m.status === "SENT").length;
-                const isPendingAction =
-                  p.status === "PENDING_DEAN" ||
-                  p.status === "SUBMITTED" ||
-                  (p.status === "PENDING_FIC" && p.approvalTrack === "EXPEDITED");
-
-                return (
-                  <div
-                    key={p._id}
-                    className={`rounded-2xl border bg-white p-5 transition-colors hover:border-zinc-300 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] ${
-                      isPendingAction
-                        ? "border-zinc-400"
-                        : "border-zinc-200/80"
-                    }`}
-                  >
-                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-                      <div className="space-y-2 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${getStatusBadge(
-                              p.status
-                            )}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot(p.status)}`} />
-                            {getStatusLabel(p.status)}
-                          </span>
-                          <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
-                            {p.society}
-                          </span>
-                          <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
-                            {p.eventMode || "OFFLINE"}
-                          </span>
-                          {p.approvalTrack === "EXPEDITED" && (
-                            <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white">
-                              Expedited Executive Clearance
-                            </span>
-                          )}
-                          <span className="text-xs text-zinc-500">
-                            <span className="font-mono tabular-nums text-zinc-700 font-medium">{p.dateDisplay || p.startDate}</span> &bull; {p.venueCampus}
-                          </span>
-                        </div>
-
-                        <h3 className="text-base sm:text-lg font-semibold text-zinc-900 tracking-tight">
-                          {p.eventName}
-                          {p.tagline && (
-                            <span className="ml-2 text-xs font-normal text-zinc-500">
-                              &mdash; {p.tagline}
-                            </span>
-                          )}
-                        </h3>
-
-                        <p className="line-clamp-2 text-xs text-zinc-500 leading-relaxed">
-                          {p.background}
-                        </p>
-
-                        <div className="text-xs text-zinc-500 pt-0.5">
-                          Lead: <span className="font-medium text-zinc-800">{p.studentName}</span> ({p.position} &bull; <span className="font-mono tabular-nums">{p.studentRollNo}</span>)
-                        </div>
-                      </div>
-
-                      {/* Right Quick Summary Column */}
-                      <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5 text-right sm:min-w-[190px] shrink-0">
-                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                          Proposed Budget
-                        </div>
-                        <div className="text-lg font-semibold font-mono tabular-nums text-zinc-900 mt-0.5">
-                          Rs. {formatIndianCurrency(p.budgetTotal || 0)}/-
-                        </div>
-                        <div className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
-                          Mails: <span className="text-zinc-900 font-medium">{sentCount}</span>/{mails.length} sent
-                        </div>
-                      </div>
-                    </div>
-
-                    {p.deanNote && (
-                      <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-700">
-                        <span className="font-medium text-zinc-900">Dean Remarks:</span> {p.deanNote}
-                      </div>
-                    )}
-
-                    {/* Action Hub */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenProposal(p, "overview")}
-                          className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-                        >
-                          {isPendingAction ? "Review & Take Action" : "Overview & Review"}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleOpenProposal(p, "mails")}
-                          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
-                        >
-                          Department Mails ({mails.length})
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleOpenProposal(p, "document")}
-                          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
-                        >
-                          Notesheet (A4)
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleOpenProposal(p, "signatories")}
-                          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
-                        >
-                          Signatories
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {p.signedSoftcopy?.dataUrl && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenProposal(p, "softcopy")}
-                            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-                              p.signedSoftcopy.verifiedByDean
-                                ? "border-emerald-200/80 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/70"
-                                : "border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100"
-                            }`}
-                          >
-                            <span>Signed Softcopy</span>
-                            <span className="text-[11px]">
-                              {p.signedSoftcopy.verifiedByDean ? "(Verified)" : "(Pending)"}
-                            </span>
-                          </button>
-                        )}
-                        {!readOnlyPlanMode && canArchiveProposal(p) && (
-                          <button
-                            type="button"
-                            disabled={processingAction}
-                            onClick={() => handleProposalAction("ARCHIVE_PROPOSAL", undefined, p._id)}
-                            className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer"
-                            title="Move finalized proposal to Archive to keep the active queue clean"
-                          >
-                            Archive
-                          </button>
-                        )}
-                        {!readOnlyPlanMode && p.isArchived && (
-                          <button
-                            type="button"
-                            disabled={processingAction}
-                            onClick={() => handleProposalAction("UNARCHIVE_PROPOSAL", undefined, p._id)}
-                            className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer"
-                          >
-                            Restore to Active
-                          </button>
-                        )}
-                      </div>
-                    </div>
+          {!activeProposal && (
+            <div className="hidden min-w-0 p-6 lg:block">
+              {queuePreview ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-xs tabular-nums text-zinc-600">{queuePreview.approvalTrack === "EXPEDITED" ? "Expedited review" : "Standard review"}</span>
+                    <span className={"rounded-sm border px-2 py-0.5 text-xs " + getStatusBadge(queuePreview.status)}>{getStatusLabel(queuePreview.status)}</span>
                   </div>
-                );
-              })}
+                  <h2 className="mt-2 text-3xl font-semibold tracking-tight">{queuePreview.eventName}</h2>
+                  <p className="mt-1 text-sm text-zinc-600">{queuePreview.society}</p>
+                  <dl className="my-4 grid grid-cols-3 gap-3 border-y border-zinc-200 py-3">
+                    <div><dt className="text-xs text-zinc-600">Event date</dt><dd className="mt-1 font-mono text-sm tabular-nums">{queuePreview.dateDisplay || queuePreview.startDate || "Pending"}</dd></div>
+                    <div><dt className="text-xs text-zinc-600">Venue</dt><dd className="mt-1 text-sm">{queuePreview.venueCampus || "Pending"}</dd></div>
+                    <div><dt className="text-xs text-zinc-600">Proposed budget</dt><dd className="mt-1 font-mono text-sm tabular-nums">₹{formatIndianCurrency(queuePreview.budgetTotal || 0)}</dd></div>
+                  </dl>
+                  <ReviewProgress proposal={queuePreview} />
+                  <div className="mt-4 flex flex-wrap gap-2 border-t border-zinc-200 pt-3">
+                    <button type="button" onClick={() => handleOpenProposal(queuePreview)} className="office-button office-button-primary">{readOnlyPlanMode ? "Open proposal" : "Open review"} →</button>
+                    <button type="button" onClick={() => handleOpenProposal(queuePreview, "document")} className="office-button">Notesheet</button>
+                  </div>
+                </>
+              ) : <p className="text-sm text-zinc-600">Select a proposal to view its details.</p>}
             </div>
           )}
-        </div>
-      )}
 
-      {/* ==================== ACTIVE PROPOSAL WORKSPACE ==================== */}
-      {subTab === "proposals" && activeProposal && (
-        <div className="space-y-5">
+      {activeProposal && (
+        <div className="min-w-0 space-y-4 p-3 sm:p-4 @container">
           {/* Top Bar Navigation */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+          <div className="flex flex-col flex-wrap justify-between gap-3 rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
             <div className="flex items-start sm:items-center gap-3 min-w-0">
               <button
                 type="button"
-                onClick={() => setActiveProposal(null)}
+                onClick={returnToQueue}
                 className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 &larr; Queue
               </button>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-900 break-words">
+                  <h2 ref={detailHeading} tabIndex={-1} className="text-xl font-semibold tracking-tight text-zinc-900 sm:text-2xl">
                     {activeProposal.eventName}
-                  </h3>
-                  <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white shrink-0">
+                  </h2>
+                  <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
                     {activeProposal.society}
                   </span>
                   <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium shrink-0 ${getStatusBadge(activeProposal.status)}`}>
@@ -1241,6 +943,7 @@ export default function DeanEventController({
           {/* ==================== DETAIL MODE 1: PROPOSAL OVERVIEW & REVIEW ==================== */}
           {detailMode === "overview" && (
             <div className="space-y-5">
+              <div className="rounded-xl border border-zinc-200 p-4"><ReviewProgress proposal={activeProposal} /></div>
               {/* Dean Decision & Action Hub */}
               <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-3">
                 {activeProposal.ficApproval?.ficName && (
@@ -1308,7 +1011,7 @@ export default function DeanEventController({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex min-w-0 flex-col gap-4">
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
                         <h4 className="text-xs font-medium uppercase tracking-wider text-zinc-500">
@@ -1329,13 +1032,13 @@ export default function DeanEventController({
                           type="text"
                           value={deanNoteInput}
                           onChange={(e) => setDeanNoteInput(e.target.value)}
-                          placeholder="Add remarks for President/VP & FIC..."
+                          id="dean-remarks" aria-label="Decision remarks" placeholder="Add remarks for the society lead and faculty reviewer…"
                           className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 px-3.5 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                         />
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 lg:self-end">
+                    <div className="flex flex-wrap items-center gap-2">
                       {onEditProposal && (
                         <button
                           type="button"
@@ -1357,18 +1060,30 @@ export default function DeanEventController({
                       <button
                         type="button"
                         disabled={processingAction}
-                        onClick={() => handleProposalAction("REQUEST_REVISION")}
+                        onClick={() => {
+                          if (!deanNoteInput.trim()) {
+                            setToast({ type: "error", text: "Enter the changes the society lead needs to make." });
+                            document.getElementById("dean-remarks")?.focus();
+                            return;
+                          }
+                          void handleProposalAction("REQUEST_REVISION");
+                        }}
                         className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer"
                       >
-                        Request Revision
+                        Request revision
                       </button>
+                      {["PENDING_FIC", "PENDING_DEAN", "SUBMITTED"].includes(activeProposal.status) && (
+                        <button type="button" className="office-button" disabled={processingAction} onClick={() => setDecision("REJECT")}>
+                          Reject
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={
                           processingAction ||
                           (activeProposal.status === "PENDING_FIC" && activeProposal.approvalTrack !== "EXPEDITED")
                         }
-                        onClick={() => handleProposalAction("APPROVE")}
+                        onClick={() => setDecision("APPROVE")}
                         className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                       >
                         {activeProposal.status === "PENDING_FIC" && activeProposal.approvalTrack === "EXPEDITED"
@@ -1796,7 +1511,7 @@ export default function DeanEventController({
                             type="button"
                             onClick={() => {
                               setActiveProposal(null);
-                              setSubTab("directory");
+                              onSectionChange("directory");
                             }}
                             className="font-medium underline hover:text-zinc-900 cursor-pointer shrink-0"
                           >
@@ -2130,7 +1845,7 @@ export default function DeanEventController({
                   <button
                     type="button"
                     disabled={processingAction}
-                    onClick={() => handleProposalAction("APPROVE", editSignatories)}
+                    onClick={() => setDecision("APPROVE")}
                     className="rounded-lg bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
                   >
                     Save Signatories
@@ -2239,6 +1954,21 @@ export default function DeanEventController({
             </div>
           )}
         </div>
+      )}
+
+        </div>
+      )}
+
+      {decision && activeProposal && (
+        <OfficeDialog labelledBy="dean-decision-title" onDismiss={() => setDecision(null)}>
+          <h2 id="dean-decision-title" className="text-xl font-semibold tracking-tight">{decision === "APPROVE" ? "Approve proposal?" : "Reject proposal?"}</h2>
+          <p className="mt-2 text-sm text-zinc-600">{activeProposal.eventName}</p>
+          <p className="mt-1 text-sm text-zinc-600">{decision === "APPROVE" ? "Approval unlocks official notesheet printing for the society." : "The society lead will see the decision and your remarks."}</p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" className="office-button" onClick={() => setDecision(null)}>Cancel</button>
+            <button type="button" className="office-button office-button-primary" disabled={processingAction} onClick={() => { setDecision(null); void handleProposalAction(decision); }}>{decision === "APPROVE" ? "Approve" : "Reject"}</button>
+          </div>
+        </OfficeDialog>
       )}
 
       {/* ==================== SUB-TAB: ROUGH PRE-REQUESTS ==================== */}
