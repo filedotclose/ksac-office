@@ -1,4 +1,4 @@
-﻿# KSAC Office — Institutional Event Planning & Documentation Platform
+# KSAC Office — Institutional Event Planning & Documentation Platform
 
 Official digital administration platform of the **Office of the Dean, Student Affairs (KSAC)**, KIIT Deemed to be University.
 
@@ -54,10 +54,24 @@ KSAC_SMTP_PASSWORD=your_institutional_smtp_app_password
 npm install
 npm run seed
 ```
-This initializes the database with:
-- **Dean KSAC**: `deanksac@kiit.ac.in` (Password: `Dean@123`)
-- **Film Society President**: `president.film@kiit.ac.in` (Password: `Password@123`)
+This initializes the database with `ksac-gatepass`-compatible `@kiit.ac.in` accounts across the 6 RBAC roles (Default password: `password123`):
+- **Superadmin**: `superadmin@kiit.ac.in` — Full executive governance, FIC/User & society assignment management, Dean + FIC + Proposal Builder access
+- **Dean KSAC**: `deanksac@kiit.ac.in` — Exclusive final approval authority, full in-place plan editing, and expedited clearance override
+- **KSAC Admin**: `ksacadmin@kiit.ac.in` — Institutional oversight: view all proposals/budgets/files, dispatch department mails, and manage Department Directory (read-only on event plans)
+- **Faculty In-Charge (FIC)** (max 1 society per FIC; multiple FICs allowed per society):
+  - `ajitkumarpayastfcs@kiit.ac.in` (`KIIT Film Society`) — Review rough requests & `PENDING_FIC` proposals, apply minor corrections, endorse to Dean, and print/download once approved
+  - `fic.cse@kiit.ac.in` (`KIIT Film Society`) — Co-FIC on `KIIT Film Society`
+  - `fic.kalakaar@kiit.ac.in` (`Kalakaar`) — Scoped strictly to `Kalakaar`
+- **Society Leads (President / Vice-President)**:
+  - `23051959@kiit.ac.in` (`KIIT Film Society`, President) — Draft & submit proposals under **Standard Review Track** (`STANDARD`) or **Expedited Executive Clearance** (`EXPEDITED`)
+  - `24051050@kiit.ac.in` (`KIIT Film Society`, Vice-President)
+  - `2304106@kiit.ac.in` (`Kalakaar`, President)
+- **Normal Student (Attendee)**: `21051234@kiit.ac.in` — Calendar & Upcoming Events view on `/landing` only (no `/dashboard` access)
 - **Default Department Directory**: Technical, Venue, Hospitality, Security, Finance, and Media.
+
+### Approval Tracks
+- **Standard Review Track (`STANDARD`)**: Society Lead submits → FIC reviews/minor-edits & approves (`PENDING_FIC` → `PENDING_DEAN`) → Dean reviews/approves (`APPROVED`) → FIC & Society Lead can print/download & upload signed hardcopy (`COMPLETED`).
+- **Expedited Executive Clearance (`EXPEDITED`)**: Used for urgent events with required justification; visible to both FIC and Dean, and allows Dean executive fast-track approval directly without waiting for FIC sign-off.
 
 ### 4. Run Development Server
 ```bash

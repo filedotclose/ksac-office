@@ -245,51 +245,52 @@ export default function EventProposalDocument({
   return (
     <div className="w-full">
       {/* Action Toolbar (Hidden in print) */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm print:hidden">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] print:hidden">
         <div>
-          <span className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-wider text-emerald-800">
+          <span className="inline-flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
             Official KSAC Document Preview (A4 Portrait)
           </span>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-zinc-500 mt-0.5">
             Formatted with dedicated Independent Budget Page &amp; Signatories, Society Logo, Security &amp; Felicitation.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setUseWideBannerHeader((prev) => !prev)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+            className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer"
           >
             {useWideBannerHeader ? "Header: Wide Banner" : "Header: Standard Letterhead"}
           </button>
 
           {canPrint ? (
-            <button
-              type="button"
-              onClick={handlePrintOfficialCopy}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 active:scale-95"
-            >
-              Print / Save PDF (A4)
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handlePrintOfficialCopy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 cursor-pointer"
+              >
+                Print / Save PDF (A4)
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadStandaloneHtml}
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer"
+              >
+                Download HTML
+              </button>
+            </>
           ) : (
-            <span className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
-              Printout unlocks upon Dean KSAC approval
+            <span className="rounded-lg border border-zinc-200/80 bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-600">
+              Print &amp; download unlock upon Dean KSAC approval
             </span>
           )}
-
-          <button
-            type="button"
-            onClick={handleDownloadStandaloneHtml}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-          >
-            Download HTML
-          </button>
 
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+              className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer"
             >
               Close
             </button>

@@ -294,6 +294,18 @@ const eventProposalSchema = new mongoose.Schema({
   signatories: { type: [signatoryBlockSchema], default: [] },
 
   // Multi-tier Approval Pipeline: Student -> FIC -> Dean KSAC
+  approvalTrack: {
+    type: String,
+    enum: ["STANDARD", "EXPEDITED"],
+    default: "STANDARD",
+  },
+  expeditedReason: { type: String, default: "" },
+  lastModifiedBy: {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: "user" },
+    name: { type: String, default: "" },
+    role: { type: String, default: "" },
+    at: { type: Date },
+  },
   status: {
     type: String,
     enum: [

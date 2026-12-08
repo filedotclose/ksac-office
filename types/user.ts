@@ -1,4 +1,14 @@
-﻿export type Role = "student" | "fic" | "dean" | "admin" | "warden" | "ksac" | "president" | "vice_president";
+﻿export type Role =
+  | "student"
+  | "fic"
+  | "ksac_admin"
+  | "dean"
+  | "superadmin"
+  | "admin"
+  | "warden"
+  | "ksac"
+  | "president"
+  | "vice_president";
 
 export interface ISocietyPosition {
   society: string;

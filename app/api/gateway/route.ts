@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
 import { connectDB } from "@/lib/db";
 import { getUserFromToken } from "@/lib/auth";
+import User from "@/models/User";
 import EventProposal from "@/models/EventProposal";
 import DepartmentConfig from "@/models/DepartmentConfig";
 import RoughEventRequest from "@/models/RoughEventRequest";
@@ -16,10 +18,18 @@ import {
   DEFAULT_DEPARTMENT_DIRECTORY,
   extractDepartmentEmailsForProposal,
   isAuthorizedForEventProposal,
+  isUserAuthorizedForSociety,
+  getUserAuthorizedSocieties,
+  getUserRoleInSociety,
+  isSuperAdminRole,
+  isDeanOrSuperAdmin,
+  isKsacAdminRole,
+  isFicRole,
   numberToIndianRupeeWords,
 } from "@/lib/eventProposalPresets";
+import { KSAC_SOCIETIES } from "@/lib/ksacSocieties";
 import { sendDepartmentRequirementEmail } from "@/lib/event-department-email";
-import { parseAndValidateBody, sanitizeString, isValidMongoId } from "@/lib/sanitize";
+import { parseAndValidateBody, sanitizeString, sanitizeEmail, sanitizeRollNo, isValidMongoId } from "@/lib/sanitize";
 import { getClientIp, checkGeneralRateLimit, setRateLimitHeaders } from "@/lib/rateLimit";
 
 async function ensureDepartmentDirectory() {
@@ -228,29 +238,25 @@ export async function POST(req: Request) {
 
     // 0x30: FETCH EVENT PROPOSALS & DEPARTMENT DIRECTORY
     if (op === GATEWAY_OPCODES.FETCH_EVENT_PROPOSALS) {
-      if (!isAuthorizedForEventProposal(user)) {
-        return NextResponse.json(
-          { message: "Access restricted: Only Society Presidents, Vice-Presidents, FICs, and Dean KSAC are authorized." },
-          { status: 403 }
-        );
-      }
-
+      const isLead = isAuthorizedForEventProposal(user);
       const departments = await ensureDepartmentDirectory();
       let proposals: any[] = [];
 
-      if (user.role === "dean" || user.role === "admin") {
+      if (isDeanOrSuperAdmin(user) || isKsacAdminRole(user)) {
         proposals = await EventProposal.find({}).sort({ createdAt: -1 }).lean();
-      } else if (user.role === "fic") {
-        if (Array.isArray(user.assignedSocieties) && user.assignedSocieties.length > 0) {
+      } else if (isFicRole(user)) {
+        const ficSocieties = getUserAuthorizedSocieties(user);
+        if (ficSocieties.length > 0) {
           proposals = await EventProposal.find({
-            society: { $in: user.assignedSocieties },
+            society: { $in: ficSocieties },
           })
             .sort({ createdAt: -1 })
             .lean();
         } else {
-          proposals = await EventProposal.find({}).sort({ createdAt: -1 }).lean();
+          proposals = [];
         }
-      } else {
+      } else if (isLead) {
+        // Society Presidents & Vice-Presidents: access to society proposals & own proposals
         const userSocieties = new Set<string>();
         if (user.society) userSocieties.add(user.society);
         if (Array.isArray(user.societyPositions)) {
@@ -266,9 +272,16 @@ export async function POST(req: Request) {
         })
           .sort({ createdAt: -1 })
           .lean();
+      } else {
+        // General Students / Normal Attendees: Read-only access to approved/sanctioned campus events
+        proposals = await EventProposal.find({
+          status: { $in: ["APPROVED", "SIGNED_SOFTCOPY_SUBMITTED", "COMPLETED"] },
+        })
+          .sort({ createdAt: -1 })
+          .lean();
       }
 
-      const response = NextResponse.json({ proposals, departments });
+      const response = NextResponse.json({ proposals, departments, isLead, readOnly: !isLead });
       setRateLimitHeaders(response.headers, rateLimitResult);
       return response;
     }
@@ -277,18 +290,46 @@ export async function POST(req: Request) {
     if (op === GATEWAY_OPCODES.SAVE_EVENT_PROPOSAL) {
       if (!isAuthorizedForEventProposal(user)) {
         return NextResponse.json(
-          { message: "Access restricted: Unauthorized to submit proposals." },
+          { message: "Access restricted: Only Society Presidents and Vice-Presidents are authorized to draft or submit event proposals. General students have read-only attendee access." },
+          { status: 403 }
+        );
+      }
+
+      if (isKsacAdminRole(user)) {
+        return NextResponse.json(
+          { message: "Access restricted: KSAC Admin cannot create or modify event plans. Only Dean KSAC (or assigned FIC during initial review) may modify proposals." },
           { status: 403 }
         );
       }
 
       const raw = payload || {};
+      if (isFicRole(user) && !raw.proposalId) {
+        return NextResponse.json(
+          { message: "Access restricted: Faculty In-Charge cannot initiate new event proposals." },
+          { status: 403 }
+        );
+      }
+
       const eventNameCheck = sanitizeString(raw.eventName, 180, "Event Name");
       if (!eventNameCheck.valid || !eventNameCheck.value) {
         return NextResponse.json({ message: "Event Name is required." }, { status: 400 });
       }
 
       const societyCheck = sanitizeString(raw.society || user.society || "KSAC Society", 120, "Society");
+      const targetSociety = (societyCheck.value || "").trim();
+
+      if (!isDeanOrSuperAdmin(user)) {
+        if (!isUserAuthorizedForSociety(user, targetSociety)) {
+          const authSocieties = getUserAuthorizedSocieties(user);
+          return NextResponse.json(
+            {
+              message: `Access restricted: You are not authorized to act on behalf of "${targetSociety}". Your authorized societies: ${authSocieties.join(", ") || "None"}.`,
+            },
+            { status: 403 }
+          );
+        }
+      }
+
       const backgroundCheck = sanitizeString(raw.background, 4000, "Background");
       if (!backgroundCheck.valid || !backgroundCheck.value) {
         return NextResponse.json({ message: "Event Background is required." }, { status: 400 });
@@ -503,23 +544,30 @@ export async function POST(req: Request) {
             .filter(Boolean)
         : [];
 
-      const userPos =
-        user.societyPositions?.find((sp: any) => sp.society === (societyCheck.value || user.society))?.position ||
-        user.position ||
-        (user.role === "dean" ? "Dean KSAC" : user.role === "fic" ? "Faculty In-Charge" : "President");
+      const userPos = getUserRoleInSociety(user, targetSociety);
 
       const roughRequestId = raw.roughRequestId && isValidMongoId(raw.roughRequestId) ? raw.roughRequestId : undefined;
+
+      const approvalTrack = raw.approvalTrack === "EXPEDITED" ? "EXPEDITED" : "STANDARD";
+      const expeditedReason = sanitizeString(raw.expeditedReason || "", 500, "Expedited Justification").value;
 
       const proposalData = {
         eventName: eventNameCheck.value,
         tagline: sanitizeString(raw.tagline || "", 160, "Tagline").value,
         society: societyCheck.value,
         societyFullName: sanitizeString(raw.societyFullName || "", 160, "Full Society Name").value,
+        approvalTrack,
+        expeditedReason,
         eventMode: ["OFFLINE", "ONLINE", "HYBRID"].includes(raw.eventMode) ? raw.eventMode : "OFFLINE",
-        startDate: sanitizeString(raw.startDate || "2026-10-25", 40, "Start Date").value,
-        endDate: sanitizeString(raw.endDate || "2026-10-26", 40, "End Date").value,
-        dateDisplay: sanitizeString(raw.dateDisplay || raw.datesDisplay || "", 100, "Dates Display").value,
-        submissionDate: sanitizeString(raw.submissionDate || "", 60, "Submission Date").value,
+        startDate: sanitizeString(raw.startDate || "2026-10-25", 40, "Start Date").value || "2026-10-25",
+        endDate: sanitizeString(raw.endDate || "2026-10-26", 40, "End Date").value || "2026-10-26",
+        dateDisplay:
+          sanitizeString(raw.dateDisplay || raw.datesDisplay || "", 100, "Dates Display").value ||
+          sanitizeString(raw.startDate || "2026-10-25", 40, "Start Date").value ||
+          "2026-10-25",
+        submissionDate:
+          sanitizeString(raw.submissionDate || "", 60, "Submission Date").value ||
+          new Date().toLocaleDateString("en-IN"),
         venueCampus: sanitizeString(raw.venueCampus || "Campus 25", 80, "Venue Campus").value,
         ocHeadcount: Number(raw.ocHeadcount) || 30,
         expectedParticipants: Number(raw.expectedParticipants) || 100,
@@ -576,6 +624,41 @@ export async function POST(req: Request) {
         if (!existing) {
           return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
         }
+
+        if (!isDeanOrSuperAdmin(user)) {
+          const isOwner = existing.studentId && existing.studentId.toString() === user._id.toString();
+          const isSocietyAuthorized = isUserAuthorizedForSociety(user, existing.society);
+          if (!isOwner && !isSocietyAuthorized) {
+            return NextResponse.json(
+              { message: "Access restricted: You do not have permissions to modify another society's event proposal." },
+              { status: 403 }
+            );
+          }
+
+          if (isFicRole(user)) {
+            if (existing.status !== "PENDING_FIC" && existing.status !== "SUBMITTED") {
+              return NextResponse.json(
+                { message: "FIC minor corrections are only permitted while the proposal is awaiting FIC review. Once forwarded, only Dean KSAC can modify the plan." },
+                { status: 403 }
+              );
+            }
+          } else {
+            const studentEditableStatuses = [
+              "DRAFT",
+              "PENDING_FIC",
+              "REVISION_REQUESTED_FIC",
+              "REVISION_REQUESTED_DEAN",
+              "REVISION_REQUESTED",
+            ];
+            if (!studentEditableStatuses.includes(existing.status)) {
+              return NextResponse.json(
+                { message: "Proposal has already advanced past FIC review or is sanctioned. Only Dean KSAC can modify it now." },
+                { status: 403 }
+              );
+            }
+          }
+        }
+
         const mergedMails = synthesizedMails.map((gen) => {
           const prev = existing.departmentMails?.find((m: any) => m.categoryKey === gen.categoryKey);
           if (prev && prev.status === "SENT") {
@@ -586,10 +669,20 @@ export async function POST(req: Request) {
 
         Object.assign(existing, proposalData);
         existing.departmentMails = mergedMails;
+        existing.lastModifiedBy = {
+          userId: user._id,
+          name: user.name,
+          role: user.role,
+          at: new Date(),
+        };
+
         if (
-          existing.status === "DRAFT" ||
-          existing.status === "REVISION_REQUESTED_FIC" ||
-          existing.status === "REVISION_REQUESTED"
+          !isFicRole(user) &&
+          !isDeanOrSuperAdmin(user) &&
+          (existing.status === "DRAFT" ||
+            existing.status === "REVISION_REQUESTED_FIC" ||
+            existing.status === "REVISION_REQUESTED_DEAN" ||
+            existing.status === "REVISION_REQUESTED")
         ) {
           existing.status = requestedStatus;
         }
@@ -604,6 +697,12 @@ export async function POST(req: Request) {
           position: userPos,
           departmentMails: synthesizedMails,
           status: requestedStatus,
+          lastModifiedBy: {
+            userId: user._id,
+            name: user.name,
+            role: user.role,
+            at: new Date(),
+          },
         });
 
         if (roughRequestId) {
@@ -623,11 +722,14 @@ export async function POST(req: Request) {
 
     // 0x39: FIC ACTION PROPOSAL (Student -> FIC -> Dean)
     if (op === GATEWAY_OPCODES.FIC_ACTION_PROPOSAL) {
-      if (user.role !== "fic" && user.role !== "dean" && user.role !== "admin") {
-        return NextResponse.json({ message: "Only Faculty In-Charge (FIC) or Admin can execute FIC review." }, { status: 403 });
+      if (!isFicRole(user) && !isSuperAdminRole(user)) {
+        return NextResponse.json(
+          { message: "Only the assigned Faculty In-Charge (FIC) or Superadmin can execute FIC stage review." },
+          { status: 403 }
+        );
       }
 
-      const { proposalId, action, remarks } = payload || {};
+      const { proposalId, action, remarks, minorEdits } = payload || {};
       if (!isValidMongoId(proposalId)) {
         return NextResponse.json({ message: "Invalid Proposal ID." }, { status: 400 });
       }
@@ -635,6 +737,91 @@ export async function POST(req: Request) {
       const proposal = await EventProposal.findById(proposalId);
       if (!proposal) {
         return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
+      }
+
+      if (isFicRole(user) && !isUserAuthorizedForSociety(user, proposal.society)) {
+        return NextResponse.json(
+          { message: `Access restricted: You are not assigned as Faculty In-Charge for "${proposal.society}".` },
+          { status: 403 }
+        );
+      }
+
+      if (proposal.status !== "PENDING_FIC" && proposal.status !== "SUBMITTED") {
+        return NextResponse.json(
+          { message: `This proposal is already in "${proposal.status}" stage. Further modifications are restricted to Dean KSAC.` },
+          { status: 403 }
+        );
+      }
+
+      // Apply optional minor corrections (typos, narrative polish, itemized budget tweaks) during FIC review
+      if (minorEdits && typeof minorEdits === "object") {
+        if (typeof minorEdits.eventName === "string" && minorEdits.eventName.trim()) {
+          proposal.eventName = sanitizeString(minorEdits.eventName, 180, "Event Name").value;
+        }
+        if (typeof minorEdits.tagline === "string") {
+          proposal.tagline = sanitizeString(minorEdits.tagline, 160, "Tagline").value;
+        }
+        if (typeof minorEdits.background === "string" && minorEdits.background.trim()) {
+          proposal.background = sanitizeString(minorEdits.background, 4000, "Background").value;
+        }
+        if (typeof minorEdits.summary === "string") {
+          proposal.summary = sanitizeString(minorEdits.summary, 2000, "Summary").value;
+        }
+        if (typeof minorEdits.venueCampus === "string" && minorEdits.venueCampus.trim()) {
+          proposal.venueCampus = sanitizeString(minorEdits.venueCampus, 80, "Venue Campus").value;
+        }
+        if (typeof minorEdits.dateDisplay === "string") {
+          proposal.dateDisplay = sanitizeString(minorEdits.dateDisplay, 100, "Date Display").value;
+        }
+        if (typeof minorEdits.startDate === "string" && minorEdits.startDate.trim()) {
+          proposal.startDate = sanitizeString(minorEdits.startDate, 40, "Start Date").value;
+        }
+        if (typeof minorEdits.endDate === "string" && minorEdits.endDate.trim()) {
+          proposal.endDate = sanitizeString(minorEdits.endDate, 40, "End Date").value;
+        }
+        if (Array.isArray(minorEdits.budgetItems)) {
+          const cleanBudget = minorEdits.budgetItems
+            .map((b: any, idx: number) => {
+              const particulars = sanitizeString(b?.particulars, 200, "Particulars").value;
+              if (!particulars) return null;
+              const quantity = sanitizeString(String(b?.quantity ?? "1"), 60, "Quantity").value || "1";
+              const unitPrice = sanitizeString(String(b?.unitPrice ?? "0"), 60, "Unit Price").value || "0";
+              const numericQty = parseFloat(quantity.replace(/[^0-9.]/g, "")) || 1;
+              const numericUnit = parseFloat(unitPrice.replace(/[^0-9.]/g, "")) || 0;
+              const explicitTotal = Number(b?.totalCost);
+              const totalCost =
+                Number.isFinite(explicitTotal) && explicitTotal >= 0
+                  ? Math.round(explicitTotal)
+                  : Math.round(numericQty * numericUnit);
+              return {
+                slNo: idx + 1,
+                particulars,
+                quantity,
+                unitPrice,
+                totalCost,
+                category: sanitizeString(b?.category || "FINANCE", 40, "Category").value || "FINANCE",
+              };
+            })
+            .filter(Boolean);
+          proposal.budgetItems = cleanBudget;
+          const total = cleanBudget.reduce((acc: number, item: any) => acc + (Number(item.totalCost) || 0), 0);
+          proposal.budgetTotal = total;
+          proposal.budgetInWords = numberToIndianRupeeWords(total);
+        }
+
+        const departments = await ensureDepartmentDirectory();
+        const refreshedMails = extractDepartmentEmailsForProposal(proposal.toObject(), departments as any);
+        proposal.departmentMails = refreshedMails.map((gen) => {
+          const prev = proposal.departmentMails?.find((m: any) => m.categoryKey === gen.categoryKey);
+          return prev && prev.status === "SENT" ? prev : gen;
+        });
+
+        proposal.lastModifiedBy = {
+          userId: user._id,
+          name: user.name,
+          role: user.role,
+          at: new Date(),
+        };
       }
 
       const safeRemarks = sanitizeString(remarks || "", 1000, "FIC Remarks").value;
@@ -666,6 +853,9 @@ export async function POST(req: Request) {
           remarks: safeRemarks,
           status: "REJECTED",
         };
+      } else if (action === "SAVE_MINOR_EDITS") {
+        // Keep in PENDING_FIC while persisting minor edits
+        proposal.status = "PENDING_FIC";
       }
 
       proposal.updatedAt = new Date();
@@ -678,10 +868,13 @@ export async function POST(req: Request) {
       return response;
     }
 
-    // 0x32: ACTION EVENT PROPOSAL (Dean KSAC)
+    // 0x32: ACTION EVENT PROPOSAL (Dean KSAC / Superadmin only)
     if (op === GATEWAY_OPCODES.ACTION_EVENT_PROPOSAL) {
-      if (user.role !== "dean" && user.role !== "admin") {
-        return NextResponse.json({ message: "Only Dean KSAC can control event proposals." }, { status: 403 });
+      if (!isDeanOrSuperAdmin(user)) {
+        return NextResponse.json(
+          { message: "Access restricted: Only Dean KSAC or Superadmin can modify or sanction proposals." },
+          { status: 403 }
+        );
       }
 
       const { proposalId, action, deanNote, signatories } = payload || {};
@@ -692,6 +885,19 @@ export async function POST(req: Request) {
       const proposal = await EventProposal.findById(proposalId);
       if (!proposal) {
         return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
+      }
+
+      if (action === "APPROVE") {
+        const isPendingFic = proposal.status === "PENDING_FIC" || proposal.status === "DRAFT";
+        if (isPendingFic && proposal.approvalTrack !== "EXPEDITED") {
+          return NextResponse.json(
+            {
+              message:
+                "Standard Review Track requires Faculty In-Charge (FIC) approval before Dean KSAC sanction. Only proposals submitted under Expedited Executive Clearance can bypass pending FIC review.",
+            },
+            { status: 403 }
+          );
+        }
       }
 
       if (typeof deanNote === "string") {
@@ -722,7 +928,7 @@ export async function POST(req: Request) {
           approvedBy: user._id,
           deanName: user.name,
           approvedAt: new Date(),
-          remarks: proposal.deanNote || "",
+          remarks: proposal.deanNote || (proposal.approvalTrack === "EXPEDITED" ? "Approved under Expedited Executive Clearance" : ""),
         };
       } else if (action === "REQUEST_REVISION") {
         proposal.status = "REVISION_REQUESTED_DEAN";
@@ -739,6 +945,12 @@ export async function POST(req: Request) {
         proposal.departmentMails = extractDepartmentEmailsForProposal(proposal.toObject(), departments as any);
       }
 
+      proposal.lastModifiedBy = {
+        userId: user._id,
+        name: user.name,
+        role: user.role,
+        at: new Date(),
+      };
       proposal.updatedAt = new Date();
       await proposal.save();
 
@@ -751,18 +963,25 @@ export async function POST(req: Request) {
 
     // 0x36: FETCH ROUGH EVENT REQUESTS
     if (op === GATEWAY_OPCODES.FETCH_ROUGH_REQUESTS) {
+      if (!isAuthorizedForEventProposal(user)) {
+        const response = NextResponse.json({ requests: [] });
+        setRateLimitHeaders(response.headers, rateLimitResult);
+        return response;
+      }
+
       let requests: any[] = [];
-      if (user.role === "dean" || user.role === "admin") {
+      if (isDeanOrSuperAdmin(user) || isKsacAdminRole(user)) {
         requests = await RoughEventRequest.find({}).sort({ createdAt: -1 }).lean();
-      } else if (user.role === "fic") {
-        if (Array.isArray(user.assignedSocieties) && user.assignedSocieties.length > 0) {
+      } else if (isFicRole(user)) {
+        const ficSocieties = getUserAuthorizedSocieties(user);
+        if (ficSocieties.length > 0) {
           requests = await RoughEventRequest.find({
-            society: { $in: user.assignedSocieties },
+            society: { $in: ficSocieties },
           })
             .sort({ createdAt: -1 })
             .lean();
         } else {
-          requests = await RoughEventRequest.find({}).sort({ createdAt: -1 }).lean();
+          requests = [];
         }
       } else {
         const userSocieties = new Set<string>();
@@ -789,16 +1008,37 @@ export async function POST(req: Request) {
 
     // 0x37: SAVE ROUGH EVENT REQUEST
     if (op === GATEWAY_OPCODES.SAVE_ROUGH_REQUEST) {
+      if (!isAuthorizedForEventProposal(user) || isKsacAdminRole(user) || isFicRole(user)) {
+        return NextResponse.json(
+          { message: "Access restricted: Only Society Presidents and Vice-Presidents (or Dean KSAC) can submit rough event requests." },
+          { status: 403 }
+        );
+      }
+
       const raw = payload || {};
       const eventName = sanitizeString(raw.eventName, 180, "Event Name").value;
       const eventDate = sanitizeString(raw.eventDate, 100, "Event Date").value;
       const estimatedBudget = Number(raw.estimatedBudget) || 0;
-      const society = sanitizeString(raw.society || user.society || "KSAC Society", 120, "Society").value;
+      const society = sanitizeString(raw.society || user.society || "KSAC Society", 120, "Society").value || "KSAC Society";
       const description = sanitizeString(raw.description || "", 2000, "Description").value;
 
       if (!eventName || !eventDate) {
         return NextResponse.json({ message: "Event Name and Event Date are required." }, { status: 400 });
       }
+
+      if (!isDeanOrSuperAdmin(user)) {
+        if (!isUserAuthorizedForSociety(user, society)) {
+          const authSocieties = getUserAuthorizedSocieties(user);
+          return NextResponse.json(
+            {
+              message: `Access restricted: You are not authorized to submit rough event requests for "${society}". Your authorized societies: ${authSocieties.join(", ") || "None"}.`,
+            },
+            { status: 403 }
+          );
+        }
+      }
+
+      const userPos = getUserRoleInSociety(user, society);
 
       const created = await RoughEventRequest.create({
         eventName,
@@ -809,7 +1049,7 @@ export async function POST(req: Request) {
         studentId: user._id,
         studentName: user.name,
         studentRollNo: user.rollNo,
-        position: user.position || "President",
+        position: userPos,
         status: "WAITING",
       });
 
@@ -818,10 +1058,10 @@ export async function POST(req: Request) {
       return response;
     }
 
-    // 0x38: ACTION ROUGH EVENT REQUEST (Dean / FIC: approve / disapprove / waiting)
+    // 0x38: ACTION ROUGH EVENT REQUEST (FIC of society / Dean / Superadmin)
     if (op === GATEWAY_OPCODES.ACTION_ROUGH_REQUEST) {
-      if (user.role !== "dean" && user.role !== "fic" && user.role !== "admin") {
-        return NextResponse.json({ message: "Only Dean or FIC can action rough event requests." }, { status: 403 });
+      if (!isFicRole(user) && !isDeanOrSuperAdmin(user)) {
+        return NextResponse.json({ message: "Only the assigned FIC or Dean KSAC can action rough event requests." }, { status: 403 });
       }
 
       const { requestId, action, reviewRemarks } = payload || {};
@@ -832,6 +1072,13 @@ export async function POST(req: Request) {
       const reqDoc = await RoughEventRequest.findById(requestId);
       if (!reqDoc) {
         return NextResponse.json({ message: "Rough event request not found." }, { status: 404 });
+      }
+
+      if (isFicRole(user) && !isUserAuthorizedForSociety(user, reqDoc.society)) {
+        return NextResponse.json(
+          { message: `Access restricted: You are not assigned as FIC for "${reqDoc.society}".` },
+          { status: 403 }
+        );
       }
 
       const normalizedAction = String(action).toUpperCase();
@@ -861,7 +1108,17 @@ export async function POST(req: Request) {
     if (op === GATEWAY_OPCODES.FETCH_SOCIETY_FILES) {
       const { society, fileType } = payload || {};
       const query: any = {};
-      if (society && typeof society === "string" && society !== "ALL") {
+      if (isFicRole(user)) {
+        const ficSocieties = getUserAuthorizedSocieties(user);
+        if (society && typeof society === "string" && society !== "ALL") {
+          if (!ficSocieties.includes(society)) {
+            return NextResponse.json({ message: "Unauthorized for requested society." }, { status: 403 });
+          }
+          query.society = society;
+        } else {
+          query.society = { $in: ficSocieties };
+        }
+      } else if (society && typeof society === "string" && society !== "ALL") {
         query.society = society;
       }
       if (fileType && typeof fileType === "string" && fileType !== "ALL") {
@@ -876,13 +1133,30 @@ export async function POST(req: Request) {
 
     // 0x3B: SAVE SOCIETY FILE
     if (op === GATEWAY_OPCODES.SAVE_SOCIETY_FILE) {
+      if (!isAuthorizedForEventProposal(user) || isKsacAdminRole(user) || isFicRole(user)) {
+        return NextResponse.json(
+          { message: "Access restricted: Only Society Presidents, Vice-Presidents, Dean KSAC, or Superadmin can upload society files." },
+          { status: 403 }
+        );
+      }
+
       const { society, fileType, fileName, mimeType, fileDimensions, dataUrl, notes, proposalId } = payload || {};
       if (!society || !fileType || !fileName || !dataUrl) {
         return NextResponse.json({ message: "Society, File Type, File Name and dataUrl are required." }, { status: 400 });
       }
 
+      const cleanSociety = sanitizeString(society, 100, "Society").value || "";
+      if (!isDeanOrSuperAdmin(user)) {
+        if (!isUserAuthorizedForSociety(user, cleanSociety)) {
+          return NextResponse.json(
+            { message: `Access restricted: You cannot manage files for "${cleanSociety}".` },
+            { status: 403 }
+          );
+        }
+      }
+
       const fileDoc = await SocietyFile.create({
-        society: sanitizeString(society, 100, "Society").value,
+        society: cleanSociety,
         proposalId: isValidMongoId(proposalId) ? proposalId : undefined,
         fileType,
         fileName: sanitizeString(fileName, 200, "File Name").value,
@@ -901,10 +1175,40 @@ export async function POST(req: Request) {
 
     // 0x3C: FETCH EVENT BUDGETS TABLE
     if (op === GATEWAY_OPCODES.FETCH_EVENT_BUDGETS) {
+      if (!isAuthorizedForEventProposal(user)) {
+        return NextResponse.json(
+          { message: "Access restricted: Institutional budget tables are reserved for society leadership and university administration." },
+          { status: 403 }
+        );
+      }
+
       const { society } = payload || {};
       const query: any = {};
-      if (society && typeof society === "string" && society !== "ALL") {
-        query.society = society;
+
+      if (isDeanOrSuperAdmin(user) || isKsacAdminRole(user)) {
+        if (society && typeof society === "string" && society !== "ALL") {
+          query.society = society;
+        }
+      } else if (isFicRole(user)) {
+        const assigned = getUserAuthorizedSocieties(user);
+        if (society && typeof society === "string" && society !== "ALL") {
+          if (!assigned.includes(society)) {
+            return NextResponse.json({ message: "Unauthorized for requested society." }, { status: 403 });
+          }
+          query.society = society;
+        } else {
+          query.society = { $in: assigned };
+        }
+      } else {
+        const userSocieties = getUserAuthorizedSocieties(user);
+        if (society && typeof society === "string" && society !== "ALL") {
+          if (!userSocieties.some((s) => s.toLowerCase() === society.trim().toLowerCase())) {
+            return NextResponse.json({ message: "Unauthorized for requested society." }, { status: 403 });
+          }
+          query.society = society;
+        } else {
+          query.society = { $in: userSocieties };
+        }
       }
 
       const budgets = await EventBudget.find(query).sort({ createdAt: -1 }).lean();
@@ -921,10 +1225,10 @@ export async function POST(req: Request) {
       return response;
     }
 
-    // 0x33: SEND DEPARTMENT EMAILS (Dean KSAC)
+    // 0x33: SEND DEPARTMENT EMAILS (Dean KSAC / Superadmin / KSAC Admin)
     if (op === GATEWAY_OPCODES.SEND_DEPARTMENT_EMAILS) {
-      if (user.role !== "dean" && user.role !== "admin") {
-        return NextResponse.json({ message: "Only Dean KSAC can dispatch department emails." }, { status: 403 });
+      if (!isDeanOrSuperAdmin(user) && !isKsacAdminRole(user)) {
+        return NextResponse.json({ message: "Only Dean KSAC, KSAC Admin, or Superadmin can dispatch department emails." }, { status: 403 });
       }
 
       const { proposalId, categoryKey, updatedMail, approveOnSend } = payload || {};
@@ -1029,7 +1333,14 @@ export async function POST(req: Request) {
         }
       }
 
-      if (approveOnSend !== false && (proposal.status === "SUBMITTED" || proposal.status === "PENDING_DEAN" || proposal.status === "REVISION_REQUESTED")) {
+      if (
+        approveOnSend !== false &&
+        isDeanOrSuperAdmin(user) &&
+        (proposal.status === "SUBMITTED" ||
+          proposal.status === "PENDING_DEAN" ||
+          proposal.status === "REVISION_REQUESTED" ||
+          (proposal.status === "PENDING_FIC" && proposal.approvalTrack === "EXPEDITED"))
+      ) {
         proposal.status = "APPROVED";
         proposal.approvedBy = user._id;
         proposal.approvedAt = new Date();
@@ -1050,10 +1361,10 @@ export async function POST(req: Request) {
       return response;
     }
 
-    // 0x34: SAVE DEPARTMENT CONFIG
+    // 0x34: SAVE DEPARTMENT CONFIG (Dean KSAC / KSAC Admin / Superadmin)
     if (op === GATEWAY_OPCODES.SAVE_DEPARTMENT_CONFIG) {
-      if (user.role !== "dean" && user.role !== "admin") {
-        return NextResponse.json({ message: "Only Dean KSAC can manage the Department Directory." }, { status: 403 });
+      if (!isDeanOrSuperAdmin(user) && !isKsacAdminRole(user)) {
+        return NextResponse.json({ message: "Only Dean KSAC, KSAC Admin, or Superadmin can manage the Department Directory." }, { status: 403 });
       }
 
       const { mode, department } = payload || {};
@@ -1128,7 +1439,7 @@ export async function POST(req: Request) {
 
     // 0x35: UPLOAD SIGNED SOFTCOPY
     if (op === GATEWAY_OPCODES.UPLOAD_SIGNED_SOFTCOPY) {
-      if (!isAuthorizedForEventProposal(user)) {
+      if (!isAuthorizedForEventProposal(user) || isFicRole(user) || isKsacAdminRole(user)) {
         return NextResponse.json({ message: "Unauthorized." }, { status: 403 });
       }
 
@@ -1157,6 +1468,17 @@ export async function POST(req: Request) {
         return NextResponse.json({ message: "Event proposal not found." }, { status: 404 });
       }
 
+      if (!isDeanOrSuperAdmin(user)) {
+        const isOwner = proposal.studentId && proposal.studentId.toString() === user._id.toString();
+        const isSocietyAuthorized = isUserAuthorizedForSociety(user, proposal.society);
+        if (!isOwner && !isSocietyAuthorized) {
+          return NextResponse.json(
+            { message: "Unauthorized: You do not have permissions to upload documents for this society." },
+            { status: 403 }
+          );
+        }
+      }
+
       proposal.signedSoftcopy = {
         fileName: sanitizeString(fileName || "Signed_Approval_Copy.pdf", 200, "File Name").value,
         mimeType: mimeType.toLowerCase(),
@@ -1173,6 +1495,226 @@ export async function POST(req: Request) {
       await syncSocietyFilesFromProposal(proposal, user);
 
       const response = NextResponse.json({ proposal });
+      setRateLimitHeaders(response.headers, rateLimitResult);
+      return response;
+    }
+
+    // 0x0B: FETCH ADMIN / SUPERADMIN USER DIRECTORY
+    if (op === GATEWAY_OPCODES.FETCH_ADMIN_DASHBOARD) {
+      if (!isSuperAdminRole(user)) {
+        return NextResponse.json({ message: "Forbidden: Superadmin access required." }, { status: 403 });
+      }
+
+      const users = await User.find({})
+        .select("-passwordHash -refreshToken")
+        .sort({ role: 1, name: 1 })
+        .lean();
+
+      const response = NextResponse.json({
+        users,
+        societies: KSAC_SOCIETIES.map((s) => s.name),
+      });
+      setRateLimitHeaders(response.headers, rateLimitResult);
+      return response;
+    }
+
+    // 0x0C: SUPERADMIN CREATE USER / FIC ASSIGNMENT
+    if (op === GATEWAY_OPCODES.ADMIN_CREATE_USER) {
+      if (!isSuperAdminRole(user)) {
+        return NextResponse.json({ message: "Forbidden: Superadmin access required." }, { status: 403 });
+      }
+
+      const raw = payload || {};
+      const emailCheck = sanitizeEmail(raw.email);
+      if (!emailCheck.valid) {
+        return NextResponse.json({ message: emailCheck.error }, { status: 400 });
+      }
+      const name = sanitizeString(raw.name, 120, "Name").value;
+      if (!name) {
+        return NextResponse.json({ message: "Name is required." }, { status: 400 });
+      }
+      const password = sanitizeString(raw.password || "password123", 128, "Password").value || "password123";
+      const role = String(raw.role || "student");
+      const allowedRoles = ["student", "fic", "ksac_admin", "dean", "superadmin"];
+      if (!allowedRoles.includes(role)) {
+        return NextResponse.json({ message: "Invalid role specified." }, { status: 400 });
+      }
+
+      let assignedSocieties: string[] = Array.isArray(raw.assignedSocieties)
+        ? raw.assignedSocieties.map((s: any) => sanitizeString(String(s), 120, "Society").value).filter(Boolean)
+        : raw.assignedSociety
+        ? [sanitizeString(String(raw.assignedSociety), 120, "Society").value].filter(Boolean)
+        : [];
+
+      if (role === "fic") {
+        if (assignedSocieties.length !== 1) {
+          return NextResponse.json(
+            { message: "A Faculty In-Charge (FIC) must be assigned to exactly one society (1 society max per FIC)." },
+            { status: 400 }
+          );
+        }
+      } else {
+        assignedSocieties = [];
+      }
+
+      const isSocietyLead = role === "student" && Boolean(raw.isSocietyLead);
+      const society = isSocietyLead
+        ? sanitizeString(raw.society || "", 120, "Society").value
+        : role === "fic"
+        ? assignedSocieties[0]
+        : role === "student"
+        ? "General Student Body"
+        : undefined;
+      const position = isSocietyLead
+        ? sanitizeString(raw.position || "President", 60, "Position").value
+        : role === "fic"
+        ? "Faculty In-Charge"
+        : role === "ksac_admin"
+        ? "KSAC Admin"
+        : role === "dean"
+        ? "Dean KSAC"
+        : role === "superadmin"
+        ? "Superadmin"
+        : "Student";
+
+      const rollPrefix = emailCheck.email.split("@")[0];
+      const rollCheck = sanitizeRollNo(raw.rollNo || rollPrefix);
+      const rollNo = rollCheck.valid ? rollCheck.rollNo : undefined;
+
+      const existingEmail = await User.findOne({ email: emailCheck.email });
+      if (existingEmail) {
+        return NextResponse.json({ message: "A user with this @kiit.ac.in email already exists." }, { status: 409 });
+      }
+
+      const passwordHash = await bcrypt.hash(password, 10);
+      const created = await User.create({
+        name,
+        email: emailCheck.email,
+        ...(rollNo ? { rollNo } : {}),
+        passwordHash,
+        role,
+        department: sanitizeString(raw.department || "", 120, "Department").value || undefined,
+        isSocietyLead,
+        society,
+        assignedSocieties,
+        position,
+        societyPositions:
+          isSocietyLead && society
+            ? [{ society, position, allocatedRoom: "" }]
+            : [],
+        tokenVersion: 0,
+      });
+
+      const obj = created.toObject();
+      delete obj.passwordHash;
+      delete obj.refreshToken;
+      const response = NextResponse.json({ user: obj });
+      setRateLimitHeaders(response.headers, rateLimitResult);
+      return response;
+    }
+
+    // 0x0D: SUPERADMIN UPDATE USER / FIC SOCIETY ASSIGNMENT
+    if (op === GATEWAY_OPCODES.ADMIN_UPDATE_USER) {
+      if (!isSuperAdminRole(user)) {
+        return NextResponse.json({ message: "Forbidden: Superadmin access required." }, { status: 403 });
+      }
+
+      const raw = payload || {};
+      if (!isValidMongoId(raw.userId)) {
+        return NextResponse.json({ message: "Invalid User ID." }, { status: 400 });
+      }
+
+      const target = await User.findById(raw.userId);
+      if (!target) {
+        return NextResponse.json({ message: "User not found." }, { status: 404 });
+      }
+
+      const nextRole = raw.role ? String(raw.role) : target.role;
+      const allowedRoles = ["student", "fic", "ksac_admin", "dean", "superadmin", "admin", "ksac"];
+      if (!allowedRoles.includes(nextRole)) {
+        return NextResponse.json({ message: "Invalid role specified." }, { status: 400 });
+      }
+
+      let assignedSocieties: string[] = Array.isArray(raw.assignedSocieties)
+        ? raw.assignedSocieties.map((s: any) => sanitizeString(String(s), 120, "Society").value).filter(Boolean)
+        : raw.assignedSociety !== undefined
+        ? [sanitizeString(String(raw.assignedSociety), 120, "Society").value].filter(Boolean)
+        : target.assignedSocieties || [];
+
+      if (nextRole === "fic") {
+        if (assignedSocieties.length > 1) {
+          return NextResponse.json(
+            { message: "Constraint violation: One Faculty In-Charge (FIC) can be assigned to at most 1 society." },
+            { status: 400 }
+          );
+        }
+        if (assignedSocieties.length === 0) {
+          return NextResponse.json(
+            { message: "Please assign a society for this Faculty In-Charge (FIC)." },
+            { status: 400 }
+          );
+        }
+        target.society = assignedSocieties[0];
+        target.position = "Faculty In-Charge";
+        target.isSocietyLead = false;
+      } else {
+        assignedSocieties = [];
+      }
+
+      if (typeof raw.name === "string" && raw.name.trim()) {
+        target.name = sanitizeString(raw.name, 120, "Name").value;
+      }
+      if (typeof raw.department === "string") {
+        target.department = sanitizeString(raw.department, 120, "Department").value;
+      }
+      target.role = nextRole as any;
+      target.assignedSocieties = assignedSocieties;
+
+      if (nextRole === "student") {
+        const isLead = typeof raw.isSocietyLead === "boolean" ? raw.isSocietyLead : target.isSocietyLead;
+        target.isSocietyLead = isLead;
+        if (isLead && typeof raw.society === "string" && raw.society.trim()) {
+          const cleanSoc = sanitizeString(raw.society, 120, "Society").value;
+          const cleanPos = sanitizeString(raw.position || target.position || "President", 60, "Position").value;
+          target.society = cleanSoc;
+          target.position = cleanPos;
+          target.societyPositions = [{ society: cleanSoc, position: cleanPos, allocatedRoom: "" }];
+        } else if (!isLead) {
+          target.society = "General Student Body";
+          target.position = "Student";
+          target.societyPositions = [];
+        }
+      }
+
+      if (typeof raw.password === "string" && raw.password.trim().length >= 6) {
+        target.passwordHash = await bcrypt.hash(raw.password.trim(), 10);
+      }
+
+      await target.save();
+      const obj = target.toObject();
+      delete obj.passwordHash;
+      delete obj.refreshToken;
+      const response = NextResponse.json({ user: obj });
+      setRateLimitHeaders(response.headers, rateLimitResult);
+      return response;
+    }
+
+    // 0x0E: SUPERADMIN DELETE USER
+    if (op === GATEWAY_OPCODES.ADMIN_DELETE_USER) {
+      if (!isSuperAdminRole(user)) {
+        return NextResponse.json({ message: "Forbidden: Superadmin access required." }, { status: 403 });
+      }
+
+      const raw = payload || {};
+      if (!isValidMongoId(raw.userId)) {
+        return NextResponse.json({ message: "Invalid User ID." }, { status: 400 });
+      }
+      if (raw.userId === user._id) {
+        return NextResponse.json({ message: "Cannot delete your own active Superadmin account." }, { status: 400 });
+      }
+
+      await User.findByIdAndDelete(raw.userId);
+      const response = NextResponse.json({ deletedId: raw.userId });
       setRateLimitHeaders(response.headers, rateLimitResult);
       return response;
     }

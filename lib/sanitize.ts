@@ -100,7 +100,7 @@ export function sanitizeEmail(email: unknown): { valid: boolean; email: string; 
   const cleanEmail = email.trim().toLowerCase();
   const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
   if (!emailRegex.test(cleanEmail)) {
-    return { valid: false, email: "", error: "Invalid email format." };
+    return { valid: false, email: "", error: "Invalid email format. Use your official @kiit.ac.in email." };
   }
   if (!cleanEmail.endsWith("@kiit.ac.in")) {
     return {

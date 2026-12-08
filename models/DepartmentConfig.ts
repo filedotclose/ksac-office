@@ -46,7 +46,5 @@ const departmentConfigSchema = new mongoose.Schema({
   },
 });
 
-departmentConfigSchema.index({ categoryKey: 1 });
-
 export default mongoose.models.departmentConfig ||
   mongoose.model("departmentConfig", departmentConfigSchema);

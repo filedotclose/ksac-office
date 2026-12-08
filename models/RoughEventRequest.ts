@@ -18,7 +18,7 @@ const roughEventRequestSchema = new mongoose.Schema(
     },
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "user" },
     reviewerName: { type: String, default: "" },
-    reviewerRole: { type: String, enum: ["fic", "dean", "admin", ""] },
+    reviewerRole: { type: String, enum: ["fic", "ksac_admin", "dean", "superadmin", "admin", ""] },
     reviewRemarks: { type: String, default: "" },
     reviewedAt: { type: Date },
     convertedToProposalId: { type: mongoose.Schema.Types.ObjectId, ref: "eventProposal" },

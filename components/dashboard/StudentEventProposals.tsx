@@ -12,15 +12,26 @@ import {
   SPONSOR_TIERS,
   numberToIndianRupeeWords,
   formatIndianCurrency,
+  isAuthorizedForEventProposal,
+  isDeanOrSuperAdmin,
+  getUserDesignation,
 } from "@/lib/eventProposalPresets";
+import { KSAC_SOCIETIES } from "@/lib/ksacSocieties";
 import EventProposalDocument from "./EventProposalDocument";
 
 interface Props {
   user: IUser;
   authorizedSocieties: Array<{ society: string; position: string; allocatedRoom?: string }>;
+  initialProposalToEdit?: any | null;
+  onClearExternalEdit?: () => void;
 }
 
-export default function StudentEventProposals({ user, authorizedSocieties }: Props) {
+export default function StudentEventProposals({
+  user,
+  authorizedSocieties,
+  initialProposalToEdit,
+  onClearExternalEdit,
+}: Props) {
   const defaultSociety = authorizedSocieties[0]?.society || user.society || "FED";
 
   const [proposals, setProposals] = useState<any[]>([]);
@@ -41,6 +52,8 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
   const [societyFullName, setSocietyFullName] = useState(`${defaultSociety} Society`);
   const [eventName, setEventName] = useState("");
   const [tagline, setTagline] = useState("");
+  const [approvalTrack, setApprovalTrack] = useState<"STANDARD" | "EXPEDITED">("STANDARD");
+  const [expeditedReason, setExpeditedReason] = useState("");
   const [eventMode, setEventMode] = useState<"OFFLINE" | "ONLINE" | "HYBRID">("OFFLINE");
   const [startDate, setStartDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [endDate, setEndDate] = useState(() => new Date().toISOString().split("T")[0]);
@@ -268,13 +281,26 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
   });
   const [submittingRough, setSubmittingRough] = useState(false);
 
+  const isLead = isAuthorizedForEventProposal(user);
+  const isDeanUser = isDeanOrSuperAdmin(user);
+  const defaultLeadPos = user.position || (user.role === "vice_president" ? "Vice-President" : isLead ? "President" : "Student");
+
   // Signatories State (President/VP or Dean can add/remove)
   const [signatories, setSignatories] = useState<any[]>(() =>
-    DEFAULT_SIGNATORY_PRESETS.map((sp) =>
-      sp.roleTitle === "FIC"
-        ? { ...sp, roleTitle: `FIC, ${defaultSociety}`, designation: `FIC (${defaultSociety})` }
-        : { ...sp }
-    )
+    DEFAULT_SIGNATORY_PRESETS.map((sp) => {
+      if (sp.roleTitle === "FIC") {
+        return { ...sp, roleTitle: `FIC, ${defaultSociety}`, designation: `FIC (${defaultSociety})` };
+      }
+      if (sp.roleTitle === "President") {
+        return {
+          ...sp,
+          roleTitle: `${defaultLeadPos}, ${defaultSociety}`,
+          designation: `${defaultLeadPos} (${defaultSociety})`,
+          name: isLead ? user.name : sp.name,
+        };
+      }
+      return { ...sp };
+    })
   );
 
   const fetchProposals = async () => {
@@ -284,9 +310,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
       if (res.ok && res.data && Array.isArray(res.data.proposals)) {
         setProposals(res.data.proposals);
       }
-      const roughRes = await dispatchGateway<{ requests: any[] }>(GATEWAY_OPCODES.FETCH_ROUGH_REQUESTS);
-      if (roughRes.ok && roughRes.data?.requests) {
-        setRoughRequests(roughRes.data.requests);
+      if (isLead) {
+        const roughRes = await dispatchGateway<{ requests: any[] }>(GATEWAY_OPCODES.FETCH_ROUGH_REQUESTS);
+        if (roughRes.ok && roughRes.data?.requests) {
+          setRoughRequests(roughRes.data.requests);
+        }
       }
     } catch (err) {
       console.error("Failed to fetch event proposals:", err);
@@ -298,6 +326,14 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
   useEffect(() => {
     fetchProposals();
   }, []);
+
+  useEffect(() => {
+    if (initialProposalToEdit) {
+      handleEditProposal(initialProposalToEdit);
+      if (onClearExternalEdit) onClearExternalEdit();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialProposalToEdit]);
 
   const computedBudgetTotal = enabledSections.includes("BUDGET")
     ? budgetItems.reduce((sum, item) => sum + (Number(item.totalCost) || 0), 0)
@@ -319,11 +355,13 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
     position:
       authorizedSocieties.find((s) => s.society === society)?.position ||
       user.position ||
-      "President",
+      defaultLeadPos,
     studentName: user.name,
     studentRollNo: user.rollNo,
     eventName: eventName || "UNTITLED KSAC EVENT",
     tagline,
+    approvalTrack,
+    expeditedReason,
     eventMode,
     startDate,
     endDate,
@@ -387,7 +425,27 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
     setEventName(r.eventName || "");
     setDateDisplay(r.eventDate || "");
     setRoughRequestId(r._id);
-    if (r.society) setSociety(r.society);
+    const roughSociety = r.society || defaultSociety;
+    setSociety(roughSociety);
+    setSocietyFullName(`${roughSociety} Society`);
+    const roughPos =
+      authorizedSocieties.find((s) => s.society === roughSociety)?.position || defaultLeadPos;
+    setSignatories(
+      DEFAULT_SIGNATORY_PRESETS.map((sp) => {
+        if (sp.roleTitle === "FIC") {
+          return { ...sp, roleTitle: `FIC, ${roughSociety}`, designation: `FIC (${roughSociety})` };
+        }
+        if (sp.roleTitle === "President") {
+          return {
+            ...sp,
+            roleTitle: `${roughPos}, ${roughSociety}`,
+            designation: `${roughPos} (${roughSociety})`,
+            name: isLead ? user.name : sp.name,
+          };
+        }
+        return { ...sp };
+      })
+    );
     if (r.estimatedBudget) {
       setBudgetItems([
         {
@@ -438,6 +496,8 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
     setSelectedProposal(null);
     setEventName("");
     setTagline("");
+    setApprovalTrack("STANDARD");
+    setExpeditedReason("");
     setEventMode("OFFLINE");
     setDateDisplay("");
     setVenueCampus("Campus 25");
@@ -445,13 +505,24 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
     setNotesheetIntro("");
     setBackground("");
     setSummary("");
-    setEnabledSections(["SUB_EVENTS", "GUIDELINES", "BUDGET", "VENUE", "TECHNICAL", "MARKETING"]);
+    const activeLeadPos =
+      authorizedSocieties.find((s) => s.society === society)?.position || defaultLeadPos;
+
     setSignatories(
-      DEFAULT_SIGNATORY_PRESETS.map((sp) =>
-        sp.roleTitle === "FIC"
-          ? { ...sp, roleTitle: `FIC, ${society}`, designation: `FIC (${society})` }
-          : { ...sp }
-      )
+      DEFAULT_SIGNATORY_PRESETS.map((sp) => {
+        if (sp.roleTitle === "FIC") {
+          return { ...sp, roleTitle: `FIC, ${society}`, designation: `FIC (${society})` };
+        }
+        if (sp.roleTitle === "President") {
+          return {
+            ...sp,
+            roleTitle: `${activeLeadPos}, ${society}`,
+            designation: `${activeLeadPos} (${society})`,
+            name: isLead ? user.name : sp.name,
+          };
+        }
+        return { ...sp };
+      })
     );
   };
 
@@ -462,6 +533,8 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
     setSocietyFullName(p.societyFullName || p.society || defaultSociety);
     setEventName(p.eventName || "");
     setTagline(p.tagline || "");
+    setApprovalTrack(p.approvalTrack === "EXPEDITED" ? "EXPEDITED" : "STANDARD");
+    setExpeditedReason(p.expeditedReason || "");
     setEventMode(p.eventMode || "OFFLINE");
     setStartDate(p.startDate || new Date().toISOString().split("T")[0]);
     setEndDate(p.endDate || new Date().toISOString().split("T")[0]);
@@ -608,41 +681,44 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
   const getStatusBadge = (status: string) => {
     switch (status) {
-      case "DRAFT":
-        return "bg-slate-100 text-slate-700 border-slate-200 ring-1 ring-slate-200";
-      case "SUBMITTED":
-        return "bg-amber-50 text-amber-800 border-amber-200 ring-1 ring-amber-300/40";
-      case "REVISION_REQUESTED":
-        return "bg-orange-50 text-orange-800 border-orange-200 ring-1 ring-orange-300/40";
       case "APPROVED":
-        return "bg-emerald-50 text-emerald-800 border-emerald-200 ring-1 ring-emerald-300/40";
-      case "SIGNED_SOFTCOPY_SUBMITTED":
-        return "bg-sky-50 text-sky-800 border-sky-200 ring-1 ring-sky-300/40";
-      case "COMPLETED":
-        return "bg-purple-50 text-purple-800 border-purple-200 ring-1 ring-purple-300/40";
+        return "bg-emerald-50 text-emerald-800 border-emerald-200/80";
       case "REJECTED":
-        return "bg-rose-50 text-rose-800 border-rose-200 ring-1 ring-rose-300/40";
+        return "bg-red-50 text-red-700 border-red-200/80";
       default:
-        return "bg-slate-100 text-slate-700 border-slate-200";
+        return "bg-zinc-100 text-zinc-700 border-zinc-200/80";
+    }
+  };
+
+  const getStatusDot = (status: string) => {
+    switch (status) {
+      case "APPROVED":
+        return "bg-emerald-600";
+      case "REJECTED":
+        return "bg-red-600";
+      case "SUBMITTED":
+        return "bg-zinc-700";
+      default:
+        return "bg-zinc-400";
     }
   };
 
   const getStatusLabel = (status: string) => {
     switch (status) {
       case "DRAFT":
-        return "📝 Draft";
+        return "Draft";
       case "SUBMITTED":
-        return "⏳ Pending Dean Review";
+        return "Pending Dean Review";
       case "REVISION_REQUESTED":
-        return "↩️ Revision Requested";
+        return "Revision Requested";
       case "APPROVED":
-        return "✅ Approved by Dean KSAC";
+        return "Approved by Dean KSAC";
       case "SIGNED_SOFTCOPY_SUBMITTED":
-        return "📎 Signed Scan Uploaded";
+        return "Signed Scan Uploaded";
       case "COMPLETED":
-        return "🏆 Formally Completed";
+        return "Formally Completed";
       case "REJECTED":
-        return "❌ Rejected";
+        return "Rejected";
       default:
         return status.replace(/_/g, " ");
     }
@@ -670,73 +746,110 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
   return (
     <div className="space-y-6">
-      {/* 1. LUMINOUS HEADER BANNER */}
-      <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-7 shadow-xs">
-        <div className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none" />
-        <div className="absolute -left-16 -bottom-16 h-56 w-56 rounded-full bg-teal-500/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+      {/* 1. ROLE-AWARE HEADER BANNER */}
+      <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-black uppercase tracking-wider text-emerald-800">
-                🎓 Society Leadership Portal &bull; Presidents &amp; VPs
-              </span>
-              <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                Official Event Proposal &amp; Notesheet System
-              </span>
+              {isLead ? (
+                <>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-zinc-900 text-white tracking-wide">
+                    Society Leadership Portal &bull; {user.role === "vice_president" || user.position === "Vice-President" ? "Vice-President" : "President"}
+                  </span>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 text-zinc-700 border border-zinc-200/80">
+                    Event Proposal &amp; Notesheet System
+                  </span>
+                  {user.allocatedRoom && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-500 bg-zinc-50 border border-zinc-200/60">
+                      {user.allocatedRoom}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-zinc-100 text-zinc-700 border border-zinc-200/80 tracking-wide">
+                    Student Body Portal &bull; Attendee Mode
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200/80">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                    Official Campus Events &amp; Notices
+                  </span>
+                </>
+              )}
             </div>
-            <h2 className="mt-2.5 text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              Event Approval &amp; Notesheet Builder
+            <h2 className="mt-2.5 text-xl sm:text-2xl font-semibold text-zinc-900 tracking-tight">
+              {isLead ? "Event Approval & Notesheet Builder" : "Campus Event Directory & Notices"}
             </h2>
-            <p className="mt-1 text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
-              1. Build modular proposal &amp; requirements &rarr; 2. Dean KSAC review &amp; department mail dispatch &rarr; 3. Print formal A4 Notesheet for physical signatures &rarr; 4. Upload signed softcopy scan.
+            <p className="mt-1 text-xs sm:text-sm text-zinc-500 max-w-2xl leading-relaxed">
+              {isLead
+                ? "Build modular proposals & requirements, route through FIC & Dean KSAC review, print formal A4 notesheets for signatures, and upload verified softcopies."
+                : "Browse verified, sanctioned student activities and society events approved by Dean KSAC. Event proposal drafting and notesheet generation are restricted to designated Society Presidents & Vice-Presidents."}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setViewMode("rough")}
-              className={`rounded-2xl border px-4 py-2.5 text-xs font-bold transition shadow-xs cursor-pointer ${
-                viewMode === "rough"
-                  ? "bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-600/20"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              ⚡ Pre-Proposal Rough Requests ({roughRequests.length})
-            </button>
-            {viewMode !== "list" && (
-              <button
-                type="button"
-                onClick={() => setViewMode("list")}
-                className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 shadow-xs cursor-pointer"
-              >
-                &larr; All Proposals ({proposals.length})
-              </button>
-            )}
-            {viewMode === "builder" && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedProposal(buildLiveProposalSnapshot());
-                  setViewMode("preview");
-                }}
-                className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>📄</span> Live Document Preview
-              </button>
-            )}
-            {viewMode === "list" && (
-              <button
-                type="button"
-                onClick={() => {
-                  handleResetBuilder();
-                  setViewMode("builder");
-                }}
-                className="rounded-2xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-700 active:scale-95 flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>+</span> Initiate New Event Proposal
-              </button>
+            {isLead ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("rough")}
+                  className={`rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                    viewMode === "rough"
+                      ? "bg-zinc-900 text-white border-zinc-900"
+                      : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                  }`}
+                >
+                  Rough Requests (<span className="font-mono tabular-nums">{roughRequests.length}</span>)
+                </button>
+                {viewMode !== "list" && (
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("list")}
+                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer"
+                  >
+                    &larr; All Proposals (<span className="font-mono tabular-nums">{proposals.length}</span>)
+                  </button>
+                )}
+                {viewMode === "builder" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedProposal(buildLiveProposalSnapshot());
+                      setViewMode("preview");
+                    }}
+                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-50 cursor-pointer"
+                  >
+                    Live Document Preview
+                  </button>
+                )}
+                {viewMode === "list" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleResetBuilder();
+                      setViewMode("builder");
+                    }}
+                    className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-zinc-800 cursor-pointer"
+                  >
+                    + New Event Proposal
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {viewMode === "preview" && (
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("list")}
+                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer"
+                  >
+                    &larr; Back to Events ({proposals.length})
+                  </button>
+                )}
+                <span className="text-[11px] font-medium text-zinc-500 bg-zinc-50 px-3 py-1.5 rounded-lg border border-zinc-200/80">
+                  Read-Only Attendee Access
+                </span>
+              </>
             )}
           </div>
         </div>
@@ -746,22 +859,22 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
       {toast && (
         <div
           role="alert"
-          className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-xs font-bold shadow-xs transition-all ${
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-medium shadow-xs transition-all ${
             toast.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-rose-200 bg-rose-50 text-rose-900"
+              ? "border-emerald-200 bg-white text-zinc-900"
+              : "border-red-200 bg-white text-red-700"
           }`}
         >
           <div className="flex items-center gap-2">
-            <span>{toast.type === "success" ? "✓" : "⚠️"}</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${toast.type === "success" ? "bg-emerald-600" : "bg-red-600"}`} />
             <span>{toast.text}</span>
           </div>
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="ml-4 text-slate-400 hover:text-slate-700 font-bold"
+            className="ml-4 text-zinc-400 hover:text-zinc-700 font-medium cursor-pointer"
           >
-            ✕
+            Dismiss
           </button>
         </div>
       )}
@@ -769,26 +882,26 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
       {/* ==================== VIEW: PRE-PROPOSAL ROUGH REQUESTS ==================== */}
       {viewMode === "rough" && (
         <div className="space-y-6">
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-100">
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 sm:p-8 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-zinc-100">
               <div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-black uppercase">
-                  ⚡ Pre-Proposal Quick Intake
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-zinc-100 border border-zinc-200/80 text-zinc-700 text-[11px] font-medium uppercase tracking-wider">
+                  Pre-Proposal Quick Intake
                 </span>
-                <h3 className="text-xl sm:text-2xl font-black text-slate-900 mt-2">
+                <h3 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 mt-2">
                   Submit Rough Event Idea Before Formal Filing
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl leading-relaxed">
-                  Before investing time in drafting a 5-page formal proposal and detailed line-item budget, submit your preliminary concept with rough dates and budget. The Faculty In-Charge (FIC) or Dean KSAC will review and mark it as <strong>Approved</strong>, <strong>Disapproved</strong>, or <strong>Waiting</strong>.
+                <p className="text-xs sm:text-sm text-zinc-500 mt-1 max-w-2xl leading-relaxed">
+                  Before drafting a full formal proposal and line-item budget, submit your preliminary concept with tentative dates and estimated budget. The Faculty In-Charge (FIC) or Dean KSAC will mark it as <strong className="font-medium text-zinc-900">Approved</strong>, <strong className="font-medium text-zinc-900">Disapproved</strong>, or <strong className="font-medium text-zinc-900">Waiting</strong>.
                 </p>
               </div>
 
               <button
                 type="button"
                 onClick={() => setViewMode("builder")}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition active:scale-95 cursor-pointer"
+                className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition-colors cursor-pointer shrink-0"
               >
-                + Go Directly to Proposal Builder
+                + Go to Proposal Builder
               </button>
             </div>
 
@@ -796,7 +909,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
             <form onSubmit={handleSaveRoughRequest} className="mt-6 space-y-4 max-w-3xl">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500 mb-1.5">
                     Event Title / Working Name *
                   </label>
                   <input
@@ -805,12 +918,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                     placeholder="e.g. KRONOS 2026 - Hack & Build"
                     value={roughForm.eventName}
                     onChange={(e) => setRoughForm({ ...roughForm, eventName: e.target.value })}
-                    className="w-full text-xs p-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-emerald-500"
+                    className="w-full text-xs p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 text-zinc-900 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500 mb-1.5">
                     Tentative Event Date(s) *
                   </label>
                   <input
@@ -819,15 +932,15 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                     placeholder="e.g. 24th - 25th October 2026"
                     value={roughForm.eventDate}
                     onChange={(e) => setRoughForm({ ...roughForm, eventDate: e.target.value })}
-                    className="w-full text-xs p-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-emerald-500"
+                    className="w-full text-xs p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 text-zinc-900 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Rough Estimated Budget (INR ₹) *
+                  <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500 mb-1.5">
+                    Rough Estimated Budget (INR) *
                   </label>
                   <input
                     type="text"
@@ -835,18 +948,18 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                     placeholder="e.g. 150000"
                     value={roughForm.estimatedBudget}
                     onChange={(e) => setRoughForm({ ...roughForm, estimatedBudget: e.target.value })}
-                    className="w-full text-xs p-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-emerald-500 font-mono"
+                    className="w-full text-xs p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 text-zinc-900 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none font-mono tabular-nums transition-all"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500 mb-1.5">
                     Society under KSAC
                   </label>
                   <select
                     value={society}
                     onChange={(e) => setSociety(e.target.value)}
-                    className="w-full text-xs p-3 rounded-xl border border-slate-200 bg-slate-50 font-bold text-slate-800"
+                    className="w-full text-xs p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white font-medium text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                   >
                     {authorizedSocieties.map((s, idx) => (
                       <option key={idx} value={s.society}>
@@ -858,7 +971,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500 mb-1.5">
                   Brief Concept &amp; Target Participants
                 </label>
                 <textarea
@@ -866,7 +979,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                   placeholder="Outline the core objective, expected footfall, and major speakers or sub-tracks..."
                   value={roughForm.description}
                   onChange={(e) => setRoughForm({ ...roughForm, description: e.target.value })}
-                  className="w-full text-xs p-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-emerald-500"
+                  className="w-full text-xs p-3 rounded-xl border border-zinc-200 bg-zinc-50/50 text-zinc-900 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
 
@@ -874,29 +987,29 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 <button
                   type="submit"
                   disabled={submittingRough}
-                  className="px-6 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs shadow-md transition disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  {submittingRough ? "Submitting..." : "⚡ Submit Rough Request for FIC / Dean Review"}
+                  {submittingRough ? "Submitting..." : "Submit Rough Request for Review"}
                 </button>
               </div>
             </form>
           </div>
 
           {/* Rough Requests List Table */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xs space-y-4">
-            <h4 className="text-base font-black text-slate-900">
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 sm:p-8 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+            <h4 className="text-base font-semibold tracking-tight text-zinc-900">
               Submitted Rough Requests &amp; Review Status
             </h4>
 
             {roughRequests.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 font-bold text-xs">
-                No rough pre-requests submitted yet. Fill the quick form above to get preliminary clearance!
+              <div className="py-12 text-center text-zinc-400 font-medium text-xs">
+                No rough pre-requests submitted yet. Fill the quick form above to get preliminary clearance.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-black">
+                    <tr className="border-b border-zinc-200 bg-zinc-50/80 text-zinc-500 font-medium uppercase tracking-wider text-[11px]">
                       <th className="p-3">Event Working Title</th>
                       <th className="p-3">Society</th>
                       <th className="p-3">Tentative Dates</th>
@@ -906,36 +1019,36 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       <th className="p-3 text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-zinc-100">
                     {roughRequests.map((r) => (
-                      <tr key={r._id} className="hover:bg-slate-50/60">
-                        <td className="p-3 font-bold text-slate-900">{r.eventName}</td>
-                        <td className="p-3">{r.society}</td>
-                        <td className="p-3">{r.eventDate}</td>
-                        <td className="p-3 font-mono font-bold text-emerald-700">
+                      <tr key={r._id} className="hover:bg-zinc-50/70 transition-colors">
+                        <td className="p-3 font-medium text-zinc-900">{r.eventName}</td>
+                        <td className="p-3 text-zinc-600">{r.society}</td>
+                        <td className="p-3 font-mono tabular-nums text-zinc-600">{r.eventDate}</td>
+                        <td className="p-3 font-mono tabular-nums font-medium text-zinc-900">
                           Rs. {formatIndianCurrency(r.estimatedBudget || 0)}/-
                         </td>
                         <td className="p-3">
                           <span
-                            className={`px-2.5 py-1 rounded-md font-bold text-[10px] ${
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md font-medium text-[11px] border ${
                               r.status === "APPROVED"
-                                ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-200/80"
                                 : r.status === "DISAPPROVED"
-                                ? "bg-rose-100 text-rose-800 border border-rose-200"
-                                : "bg-amber-100 text-amber-800 border border-amber-200"
+                                ? "bg-red-50 text-red-700 border-red-200/80"
+                                : "bg-zinc-100 text-zinc-700 border-zinc-200/80"
                             }`}
                           >
                             {r.status === "APPROVED"
-                              ? "✓ Approved"
+                              ? "Approved"
                               : r.status === "DISAPPROVED"
-                              ? "✗ Disapproved"
-                              : "⏳ Waiting Review"}
+                              ? "Disapproved"
+                              : "Waiting Review"}
                           </span>
                         </td>
-                        <td className="p-3 text-slate-600 max-w-xs">
-                          {r.reviewRemarks || <span className="text-slate-400 italic">No notes yet</span>}
+                        <td className="p-3 text-zinc-600 max-w-xs">
+                          {r.reviewRemarks || <span className="text-zinc-400">No notes yet</span>}
                           {r.reviewerName && (
-                            <div className="text-[10px] text-slate-400 font-semibold">
+                            <div className="text-[10px] text-zinc-400 font-medium mt-0.5">
                               Reviewed by: {r.reviewerName} ({r.reviewerRole?.toUpperCase()})
                             </div>
                           )}
@@ -945,12 +1058,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                             <button
                               type="button"
                               onClick={() => handleCreateFromRough(r)}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] shadow-xs transition active:scale-95 cursor-pointer"
+                              className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-[11px] transition-colors cursor-pointer"
                             >
                               Create Full Proposal &rarr;
                             </button>
                           ) : (
-                            <span className="text-slate-400 text-[11px] italic">Awaiting clearance</span>
+                            <span className="text-zinc-400 text-[11px]">Awaiting clearance</span>
                           )}
                         </td>
                       </tr>
@@ -971,98 +1084,95 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
             <button
               type="button"
               onClick={() => setStatusFilter("ALL")}
-              className={`rounded-2xl border p-4 text-left transition hover:shadow-md ${
+              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "ALL"
-                  ? "border-emerald-500 bg-emerald-50/50 shadow-xs"
-                  : "border-slate-200/80 bg-white shadow-xs"
+                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                   Total Proposals
                 </span>
-                <span className="text-base">📋</span>
               </div>
-              <div className="mt-1.5 text-2xl font-black text-slate-900">{proposals.length}</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">Your society event submissions</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{proposals.length}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Society submissions</div>
             </button>
 
             <button
               type="button"
               onClick={() => setStatusFilter("SUBMITTED")}
-              className={`rounded-2xl border p-4 text-left transition hover:shadow-md ${
+              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "SUBMITTED"
-                  ? "border-amber-500 bg-amber-50/70 shadow-xs ring-1 ring-amber-400"
-                  : "border-amber-200/90 bg-amber-50/40 shadow-xs"
+                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                   Awaiting Dean
                 </span>
-                <span className="text-base">⏳</span>
               </div>
-              <div className="mt-1.5 text-2xl font-black text-amber-700">{pendingCount}</div>
-              <div className="text-[11px] text-amber-700/80 mt-0.5">Under Dean KSAC review</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{pendingCount}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Under Dean review</div>
             </button>
 
             <button
               type="button"
               onClick={() => setStatusFilter("APPROVED")}
-              className={`rounded-2xl border p-4 text-left transition hover:shadow-md ${
+              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "APPROVED"
-                  ? "border-emerald-500 bg-emerald-50/70 shadow-xs ring-1 ring-emerald-400"
-                  : "border-emerald-200/90 bg-emerald-50/30 shadow-xs"
+                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                   Approved &amp; Unlocked
                 </span>
-                <span className="text-base">✅</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-600" />
               </div>
-              <div className="mt-1.5 text-2xl font-black text-emerald-700">{approvedCount}</div>
-              <div className="text-[11px] text-emerald-700/80 mt-0.5">Ready for A4 formal printout</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{approvedCount}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Ready for A4 printout</div>
             </button>
 
             <button
               type="button"
               onClick={() => setStatusFilter("SIGNED_SOFTCOPY_SUBMITTED")}
-              className={`rounded-2xl border p-4 text-left transition hover:shadow-md ${
+              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "SIGNED_SOFTCOPY_SUBMITTED"
-                  ? "border-sky-500 bg-sky-50/70 shadow-xs ring-1 ring-sky-400"
-                  : "border-sky-200/90 bg-sky-50/30 shadow-xs"
+                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-sky-800">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                   Signed &amp; Archived
                 </span>
-                <span className="text-base">📎</span>
               </div>
-              <div className="mt-1.5 text-2xl font-black text-sky-700">{softcopyCount}</div>
-              <div className="text-[11px] text-sky-700/80 mt-0.5">Hardcopy scans uploaded</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{softcopyCount}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Hardcopy scans uploaded</div>
             </button>
           </div>
 
           {/* Filter Bar & Search Input */}
-          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-3.5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
               {[
                 { id: "ALL", label: `All (${proposals.length})` },
-                { id: "SUBMITTED", label: `⏳ Under Review (${pendingCount})` },
-                { id: "APPROVED", label: `✅ Approved (${approvedCount})` },
-                { id: "SIGNED_SOFTCOPY_SUBMITTED", label: `📎 Signed Scans (${softcopyCount})` },
-                { id: "REVISION_REQUESTED", label: `↩️ Revision (${revisionCount})` },
+                { id: "SUBMITTED", label: `Under Review (${pendingCount})` },
+                { id: "APPROVED", label: `Approved (${approvedCount})` },
+                { id: "SIGNED_SOFTCOPY_SUBMITTED", label: `Signed Scans (${softcopyCount})` },
+                { id: "REVISION_REQUESTED", label: `Revision (${revisionCount})` },
               ].map((st) => (
                 <button
                   key={st.id}
                   type="button"
                   onClick={() => setStatusFilter(st.id)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                     statusFilter === st.id
-                      ? "bg-emerald-600 text-white shadow-xs"
-                      : "border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                      ? "bg-white text-zinc-900 shadow-xs"
+                      : "text-zinc-600 hover:text-zinc-900"
                   }`}
                 >
                   {st.label}
@@ -1076,15 +1186,15 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search event name or campus..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-2 text-xs font-bold text-slate-400 hover:text-slate-600"
+                  className="absolute right-2.5 top-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-700 cursor-pointer"
                 >
-                  ✕
+                  Clear
                 </button>
               )}
             </div>
@@ -1095,32 +1205,35 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               {[1, 2].map((n) => (
                 <div
                   key={n}
-                  className="h-44 animate-pulse rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+                  className="h-40 animate-pulse rounded-2xl border border-zinc-200/80 bg-white p-5"
                 />
               ))}
             </div>
           ) : filteredProposals.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center shadow-xs">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 border border-emerald-100 text-2xl">
-                📋
-              </div>
-              <h3 className="text-base font-black text-slate-900">No Event Proposals Found</h3>
-              <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
-                Start a new Event Approval &amp; Requirement form using the builder. Once approved by Dean KSAC, you can print the official Notesheet &amp; Proposal for physical signatures.
+            <div className="rounded-2xl border border-dashed border-zinc-200 bg-white p-12 text-center shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+              <h3 className="text-sm font-semibold text-zinc-900">
+                {isLead ? "No Event Proposals Found" : "No Approved Campus Events Found"}
+              </h3>
+              <p className="mx-auto mt-1 max-w-md text-xs text-zinc-500">
+                {isLead
+                  ? "Start a new Event Approval & Requirement form using the builder. Once approved by Dean KSAC, you can print the official Notesheet & Proposal for physical signatures."
+                  : "There are currently no approved or scheduled society events visible on the campus calendar."}
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  handleResetBuilder();
-                  setViewMode("builder");
-                }}
-                className="mt-4 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition active:scale-95"
-              >
-                + Initiate First Event Proposal
-              </button>
+              {isLead && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleResetBuilder();
+                    setViewMode("builder");
+                  }}
+                  className="mt-4 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+                >
+                  + Initiate First Event Proposal
+                </button>
+              )}
             </div>
           ) : (
-            <div className="grid gap-4">
+            <div className="grid gap-3.5">
               {filteredProposals.map((p) => {
                 const isPrintUnlocked =
                   p.status === "APPROVED" ||
@@ -1134,87 +1247,101 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 return (
                   <div
                     key={p._id}
-                    className={`rounded-2xl border bg-white p-5 shadow-xs transition hover:shadow-md ${
-                      p.status === "SUBMITTED"
-                        ? "border-amber-300 ring-1 ring-amber-300/40"
-                        : p.status === "APPROVED"
-                        ? "border-emerald-300 ring-1 ring-emerald-300/40"
-                        : "border-slate-200/90 hover:border-slate-300"
+                    className={`rounded-2xl border bg-white p-5 transition-colors hover:border-zinc-300 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] ${
+                      p.status === "APPROVED"
+                        ? "border-emerald-200/90"
+                        : "border-zinc-200/80"
                     }`}
                   >
-                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                      <div className="space-y-1.5 flex-1">
+                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                      <div className="space-y-2 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getStatusBadge(
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${getStatusBadge(
                               p.status
                             )}`}
                           >
+                            <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot(p.status)}`} />
                             {getStatusLabel(p.status)}
                           </span>
-                          <span className="rounded-md bg-slate-900 px-2.5 py-0.5 text-xs font-black text-white">
+                          <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
                             {p.society}
                           </span>
-                          <span className="rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
                             {p.eventMode || "OFFLINE"}
                           </span>
-                          <span className="text-xs text-slate-500">
-                            📅 <strong className="text-slate-800">{p.dateDisplay || p.startDate}</strong> &bull; 📍 {p.venueCampus}
+                          {p.approvalTrack === "EXPEDITED" && (
+                            <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white">
+                              Expedited Executive Clearance
+                            </span>
+                          )}
+                          <span className="text-xs text-zinc-500">
+                            <span className="font-mono tabular-nums text-zinc-700 font-medium">{p.dateDisplay || p.startDate}</span> &bull; {p.venueCampus}
                           </span>
                         </div>
 
-                        <h3 className="text-lg font-black text-slate-900 tracking-tight">
+                        <h3 className="text-base sm:text-lg font-semibold text-zinc-900 tracking-tight">
                           {p.eventName}
                           {p.tagline ? (
-                            <span className="ml-2 text-xs font-medium text-slate-500">
-                              — {p.tagline}
+                            <span className="ml-2 text-xs font-normal text-zinc-500">
+                              &mdash; {p.tagline}
                             </span>
                           ) : null}
                         </h3>
 
-                        <p className="line-clamp-2 text-xs text-slate-600 leading-relaxed">
+                        <p className="line-clamp-2 text-xs text-zinc-500 leading-relaxed">
                           {p.background}
                         </p>
                       </div>
 
                       {/* Right Budget Summary Block */}
-                      <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3.5 text-right sm:min-w-[190px] shrink-0">
-                        <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5 text-right sm:min-w-[190px] shrink-0">
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                           {isPrintUnlocked ? "Approved Budget" : "Proposed Budget"}
                         </div>
-                        <div className="text-lg font-black text-emerald-700">
+                        <div className="text-lg font-semibold font-mono tabular-nums text-zinc-900 mt-0.5">
                           Rs. {formatIndianCurrency(p.budgetTotal || 0)}/-
                         </div>
-                        <div className="mt-1 text-[11px] font-bold text-slate-600">
-                          Dept Mails: <span className="text-emerald-700">{sentMailsCount}</span>/{totalMailsCount} Sent
+                        <div className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                          Mails: <span className="text-zinc-900 font-medium">{sentMailsCount}</span>/{totalMailsCount} Sent
                         </div>
                       </div>
                     </div>
 
                     {/* Step-by-Step Progress Roadmap Stepper */}
-                    <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-4 rounded-xl bg-slate-50 p-2.5 border border-slate-100 text-[11px]">
-                      <div className={`flex items-center gap-1.5 font-bold ${p.status === "DRAFT" ? "text-slate-500" : "text-emerald-700"}`}>
-                        <span>{p.status === "DRAFT" ? "1. Draft Form" : "✓ 1. Proposal Submitted"}</span>
+                    <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-4 rounded-xl bg-zinc-50 p-2.5 border border-zinc-200/60 text-[11px]">
+                      <div className={`flex items-center gap-1.5 font-medium ${p.status === "DRAFT" ? "text-zinc-500" : "text-zinc-900"}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${p.status === "DRAFT" ? "bg-zinc-400" : "bg-emerald-600"}`} />
+                        <span>{p.status === "DRAFT" ? "1. Draft Form" : "1. Submitted"}</span>
                       </div>
-                      <div className={`flex items-center gap-1.5 font-bold ${isPrintUnlocked ? "text-emerald-700" : p.status === "SUBMITTED" ? "text-amber-700" : "text-slate-400"}`}>
-                        <span>{isPrintUnlocked ? "✓ 2. Dean Approved" : "2. Dean Review"}</span>
+                      <div className={`flex items-center gap-1.5 font-medium ${["PENDING_DEAN", "APPROVED", "SIGNED_SOFTCOPY_SUBMITTED", "COMPLETED"].includes(p.status) ? "text-zinc-900" : p.status === "PENDING_FIC" ? "text-zinc-700" : "text-zinc-400"}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${["PENDING_DEAN", "APPROVED", "SIGNED_SOFTCOPY_SUBMITTED", "COMPLETED"].includes(p.status) ? "bg-emerald-600" : p.status === "PENDING_FIC" ? "bg-zinc-500" : "bg-zinc-300"}`} />
+                        <span>
+                          {["PENDING_DEAN", "APPROVED", "SIGNED_SOFTCOPY_SUBMITTED", "COMPLETED"].includes(p.status)
+                            ? p.approvalTrack === "EXPEDITED" && !p.ficApproval?.approvedAt
+                              ? "2. Expedited Track"
+                              : "2. FIC Endorsed"
+                            : "2. FIC Review"}
+                        </span>
                       </div>
-                      <div className={`flex items-center gap-1.5 font-bold ${isPrintUnlocked ? "text-emerald-700" : "text-slate-400"}`}>
-                        <span>{p.signedSoftcopy?.dataUrl ? "✓ 3. Printed & Signed" : "3. Print & Sign"}</span>
+                      <div className={`flex items-center gap-1.5 font-medium ${isPrintUnlocked ? "text-zinc-900" : p.status === "PENDING_DEAN" ? "text-zinc-700" : "text-zinc-400"}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${isPrintUnlocked ? "bg-emerald-600" : p.status === "PENDING_DEAN" ? "bg-zinc-500" : "bg-zinc-300"}`} />
+                        <span>{isPrintUnlocked ? "3. Dean Approved" : "3. Dean Review"}</span>
                       </div>
-                      <div className={`flex items-center gap-1.5 font-bold ${p.signedSoftcopy?.verifiedByDean ? "text-purple-700" : p.signedSoftcopy?.dataUrl ? "text-sky-700" : "text-slate-400"}`}>
-                        <span>{p.signedSoftcopy?.verifiedByDean ? "✓ 4. Verified Archive" : "4. Upload Softcopy"}</span>
+                      <div className={`flex items-center gap-1.5 font-medium ${p.signedSoftcopy?.verifiedByDean ? "text-zinc-900" : p.signedSoftcopy?.dataUrl ? "text-zinc-700" : "text-zinc-400"}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${p.signedSoftcopy?.verifiedByDean ? "bg-emerald-600" : p.signedSoftcopy?.dataUrl ? "bg-zinc-500" : "bg-zinc-300"}`} />
+                        <span>{p.signedSoftcopy?.verifiedByDean ? "4. Verified Archive" : "4. Print & Upload"}</span>
                       </div>
                     </div>
 
                     {p.deanNote && (
-                      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-                        <strong>Dean KSAC Note:</strong> {p.deanNote}
+                      <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-700">
+                        <span className="font-medium text-zinc-900">Dean KSAC Note:</span> {p.deanNote}
                       </div>
                     )}
 
                     {/* Action Bar */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
@@ -1222,65 +1349,67 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                             setSelectedProposal(p);
                             setViewMode("preview");
                           }}
-                          className={`rounded-xl px-4 py-2 text-xs font-bold transition flex items-center gap-1.5 ${
+                          className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                             isPrintUnlocked
-                              ? "bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
-                              : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                              ? "bg-zinc-900 text-white hover:bg-zinc-800"
+                              : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
                           }`}
                         >
-                          <span>{isPrintUnlocked ? "🖨️" : "👁️"}</span>
-                          <span>
-                            {isPrintUnlocked
+                          {isLead
+                            ? isPrintUnlocked
                               ? "View & Print Official Notesheet (A4)"
-                              : "Preview Formal Document"}
-                          </span>
+                              : "Preview Formal Document"
+                            : "View Approved Event Notice & Document"}
                         </button>
 
-                        {(p.status === "DRAFT" ||
-                          p.status === "SUBMITTED" ||
-                          p.status === "REVISION_REQUESTED") && (
-                          <button
-                            type="button"
-                            onClick={() => handleEditProposal(p)}
-                            className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition flex items-center gap-1.5"
-                          >
-                            <span>✏️</span> Edit Form &amp; Sections
-                          </button>
-                        )}
+                        {(isDeanUser ||
+                          (isLead &&
+                            (p.status === "DRAFT" ||
+                              p.status === "PENDING_FIC" ||
+                              p.status === "REVISION_REQUESTED_FIC" ||
+                              p.status === "REVISION_REQUESTED_DEAN" ||
+                              p.status === "REVISION_REQUESTED"))) && (
+                            <button
+                              type="button"
+                              onClick={() => handleEditProposal(p)}
+                              className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+                            >
+                              Edit Form &amp; Sections
+                            </button>
+                          )}
                       </div>
 
-                      {/* Step 4: Upload Signed Hardcopy Scan (Softcopy) */}
+                      {/* Step 4: Softcopy Scan Actions */}
                       {isPrintUnlocked && (
                         <div className="flex flex-wrap items-center gap-2">
                           {p.signedSoftcopy?.dataUrl && (
                             <a
                               href={p.signedSoftcopy.dataUrl}
                               download={p.signedSoftcopy.fileName || `${p.eventName}_Signed.pdf`}
-                              className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100 transition flex items-center gap-1"
+                              className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100 transition-colors"
                             >
-                              <span>📎</span>
-                              <span>
-                                {p.signedSoftcopy.verifiedByDean ? "Verified Softcopy" : "Uploaded Signed Copy"}
-                              </span>
+                              {p.signedSoftcopy.verifiedByDean ? "Verified Softcopy" : "Uploaded Signed Copy"}
                             </a>
                           )}
-                          <label className="cursor-pointer rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 shadow-xs">
-                            {uploadingId === p._id
-                              ? "Uploading Scan..."
-                              : p.signedSoftcopy?.dataUrl
-                              ? "📤 Replace Signed Softcopy Scan"
-                              : "📤 Upload Signed Hardcopy Scan (PDF/Image)"}
-                            <input
-                              type="file"
-                              accept=".pdf,image/png,image/jpeg,image/webp"
-                              className="hidden"
-                              disabled={uploadingId === p._id}
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) handleUploadSignedCopy(p._id, file);
-                              }}
-                            />
-                          </label>
+                          {isLead && (
+                            <label className="cursor-pointer rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50">
+                              {uploadingId === p._id
+                                ? "Uploading Scan..."
+                                : p.signedSoftcopy?.dataUrl
+                                ? "Replace Signed Scan"
+                                : "Upload Signed Hardcopy Scan"}
+                              <input
+                                type="file"
+                                accept=".pdf,image/png,image/jpeg,image/webp"
+                                className="hidden"
+                                disabled={uploadingId === p._id}
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) handleUploadSignedCopy(p._id, file);
+                                }}
+                              />
+                            </label>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1296,14 +1425,14 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
       {viewMode === "builder" && (
         <div className="space-y-6">
           {/* LEVEL 1 DROPDOWN: ADD / MANAGE DOCUMENT SECTIONS */}
-          <div className="rounded-3xl border border-emerald-200/90 bg-white p-5 shadow-xs">
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
             <label
               htmlFor="section-module-dropdown"
-              className="block text-xs font-black uppercase tracking-wider text-emerald-800"
+              className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500"
             >
-              Step 1: Select &amp; Toggle Document Modules (Dropdown Builder)
+              Step 1 &bull; Select &amp; Toggle Document Modules
             </label>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-zinc-500">
               Choose which sections and departmental requirement tables belong in your event document.
             </p>
 
@@ -1313,11 +1442,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 aria-label="Select Document Section to Add"
                 value={selectedSectionDropdown}
                 onChange={(e) => setSelectedSectionDropdown(e.target.value)}
-                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3.5 py-2.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               >
                 {SECTION_MODULES.map((mod) => (
                   <option key={mod.key} value={mod.key}>
-                    {enabledSections.includes(mod.key) ? "✓ [Active] " : "+ [Add] "}
+                    {enabledSections.includes(mod.key) ? "[Active] " : "+ [Add] "}
                     {mod.label} — {mod.description}
                   </option>
                 ))}
@@ -1325,14 +1454,14 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               <button
                 type="button"
                 onClick={handleAddSectionFromDropdown}
-                className="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition"
+                className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
               >
                 + Add Selected Section
               </button>
             </div>
 
             {/* Active Section Pills */}
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="mt-3.5 flex flex-wrap gap-1.5">
               {SECTION_MODULES.map((mod) => {
                 const active = enabledSections.includes(mod.key);
                 return (
@@ -1344,10 +1473,10 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         ? handleRemoveSection(mod.key)
                         : setEnabledSections((prev) => [...prev, mod.key])
                     }
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                       active
-                        ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                        : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                        ? "border-zinc-900 bg-zinc-900 text-white"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900"
                     }`}
                   >
                     <span>{active ? "✓" : "+"}</span>
@@ -1359,24 +1488,111 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
           </div>
 
           {/* CORE SECTION: NOTESHEET & EVENT OVERVIEW */}
-          <div className="rounded-3xl border border-slate-200/90 bg-white p-6 space-y-4 shadow-xs">
-            <h3 className="text-sm font-black uppercase tracking-wider text-slate-900">
-              Core Section — Formal Notesheet &amp; Event Details (Mandatory)
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 space-y-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+            <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 pb-2 border-b border-zinc-100">
+              Core Section &bull; Formal Notesheet &amp; Event Details (Mandatory)
             </h3>
+
+            {/* Institutional Approval Track Selector */}
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-700">
+                    Approval Routing Track
+                  </span>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Select Standard Review Track for regular scheduling, or Expedited Executive Clearance for time-sensitive events requiring direct Dean review.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setApprovalTrack("STANDARD")}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    approvalTrack === "STANDARD"
+                      ? "bg-zinc-900 border-zinc-900 text-white"
+                      : "bg-white border-zinc-200/80 text-zinc-800 hover:bg-zinc-100"
+                  }`}
+                >
+                  <div className="font-semibold">Standard Review Track</div>
+                  <div className={`text-[11px] mt-0.5 ${approvalTrack === "STANDARD" ? "text-zinc-300" : "text-zinc-500"}`}>
+                    Society Lead &rarr; Assigned FIC Review &rarr; Dean KSAC Sanction
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setApprovalTrack("EXPEDITED")}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    approvalTrack === "EXPEDITED"
+                      ? "bg-zinc-900 border-zinc-900 text-white"
+                      : "bg-white border-zinc-200/80 text-zinc-800 hover:bg-zinc-100"
+                  }`}
+                >
+                  <div className="font-semibold">Expedited Executive Clearance</div>
+                  <div className={`text-[11px] mt-0.5 ${approvalTrack === "EXPEDITED" ? "text-zinc-300" : "text-zinc-500"}`}>
+                    Urgent timeline: eligible for immediate Dean KSAC fast-track sanction
+                  </div>
+                </button>
+              </div>
+              {approvalTrack === "EXPEDITED" && (
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                    Expedited Clearance Justification (Optional Note for Dean KSAC)
+                  </label>
+                  <input
+                    type="text"
+                    value={expeditedReason}
+                    onChange={(e) => setExpeditedReason(e.target.value)}
+                    placeholder="e.g. Urgent institutional deadline / external guest confirmation within 48 hours"
+                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Society</label>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">Society</label>
                 <select
                   aria-label="Society"
                   value={society}
                   onChange={(e) => {
-                    setSociety(e.target.value);
-                    setSocietyFullName(`${e.target.value} Society`);
+                    const newSociety = e.target.value;
+                    setSociety(newSociety);
+                    setSocietyFullName(`${newSociety} Society`);
+                    const newPos =
+                      authorizedSocieties.find((s) => s.society === newSociety)?.position || defaultLeadPos;
+                    setSignatories((prev) =>
+                      prev.map((sp) => {
+                        if (sp.roleTitle.startsWith("FIC")) {
+                          return { ...sp, roleTitle: `FIC, ${newSociety}`, designation: `FIC (${newSociety})` };
+                        }
+                        if (
+                          sp.roleTitle.includes("President") ||
+                          sp.roleTitle.includes("Lead") ||
+                          sp.roleTitle.includes("Vice-President")
+                        ) {
+                          return {
+                            ...sp,
+                            roleTitle: `${newPos}, ${newSociety}`,
+                            designation: `${newPos} (${newSociety})`,
+                            name: isLead ? user.name : sp.name,
+                          };
+                        }
+                        return sp;
+                      })
+                    );
                   }}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 >
-                  {authorizedSocieties.length > 0 ? (
+                  {isDeanUser ? (
+                    KSAC_SOCIETIES.map((s) => (
+                      <option key={s.name} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))
+                  ) : authorizedSocieties.length > 0 ? (
                     authorizedSocieties.map((s, i) => (
                       <option key={i} value={s.society}>
                         {s.society} ({s.position})
@@ -1389,7 +1605,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               </div>
 
               <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-bold text-slate-700">
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                   Full Society Name on Document Header
                 </label>
                 <input
@@ -1397,12 +1613,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                   value={societyFullName}
                   onChange={(e) => setSocietyFullName(e.target.value)}
                   placeholder="e.g. Federation of Entrepreneurship Development (FED)"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                   Event Name *
                 </label>
                 <input
@@ -1410,12 +1626,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                   value={eventName}
                   onChange={(e) => setEventName(e.target.value)}
                   placeholder="e.g. OMEGA 6.0 / Codex 2.0 / KATADIGM 1.0"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                   Event Tagline / Subtitle
                 </label>
                 <input
@@ -1423,17 +1639,17 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                   value={tagline}
                   onChange={(e) => setTagline(e.target.value)}
                   placeholder="e.g. Think. Build. Pitch."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Event Mode</label>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">Event Mode</label>
                 <select
                   aria-label="Event Mode"
                   value={eventMode}
                   onChange={(e) => setEventMode(e.target.value as any)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 >
                   <option value="OFFLINE">OFFLINE (On-Campus)</option>
                   <option value="ONLINE">ONLINE (Virtual)</option>
@@ -1442,27 +1658,27 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Start Date</label>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">Start Date</label>
                 <input
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">End Date</label>
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">End Date</label>
                 <input
                   type="date"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                   Formatted Date Label on Printout
                 </label>
                 <input
@@ -1470,12 +1686,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                   value={dateDisplay}
                   onChange={(e) => setDateDisplay(e.target.value)}
                   placeholder="e.g. 22nd - 23rd August 2026"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                   Primary Campus / Venue
                 </label>
                 <select
@@ -1488,7 +1704,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                   onChange={(e) => {
                     if (e.target.value !== "Custom Campus...") setVenueCampus(e.target.value);
                   }}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 >
                   {SMART_ITEM_PRESETS.CAMPUS.map((c) => (
                     <option key={c} value={c}>
@@ -1499,7 +1715,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                   Organising Committee (OC) Size
                 </label>
                 <input
@@ -1507,19 +1723,19 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                   min={1}
                   value={ocHeadcount}
                   onChange={(e) => setOcHeadcount(parseInt(e.target.value, 10) || 30)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
+                <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                   Notesheet Addressed To
                 </label>
                 <select
                   aria-label="Notesheet Recipient"
                   value={notesheetRecipient}
                   onChange={(e) => setNotesheetRecipient(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
                 >
                   <option value={"The Pro-Vice Chancellor (Admin)-cum-Registrar\nKIIT-DU"}>
                     The Pro-Vice Chancellor (Admin)-cum-Registrar, KIIT-DU
@@ -1533,7 +1749,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                 1. Event Background (Detailed Narrative) *
               </label>
               <textarea
@@ -1541,19 +1757,19 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 value={background}
                 onChange={(e) => setBackground(e.target.value)}
                 placeholder="Describe the background, theme, and significance of the event (as printed in Section 1 of the KSAC proposal)..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white p-3 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white p-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
             </div>
 
             {/* 2. Objectives List */}
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
+              <label className="mb-1.5 block text-[11px] font-medium text-zinc-600">
                 2. Event Objectives (Bullet Points)
               </label>
               <div className="space-y-2">
                 {objectives.map((obj, idx) => (
                   <div key={idx} className="flex items-center gap-2">
-                    <span className="text-xs text-slate-400">&bull;</span>
+                    <span className="text-xs text-zinc-400">&bull;</span>
                     <input
                       type="text"
                       value={obj}
@@ -1562,12 +1778,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         updated[idx] = e.target.value;
                         setObjectives(updated);
                       }}
-                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-emerald-500"
+                      className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setObjectives(objectives.filter((_, i) => i !== idx))}
-                      className="text-xs font-bold text-rose-500 hover:text-rose-700 transition"
+                      className="text-xs font-medium text-red-600 hover:text-red-700 transition-colors cursor-pointer"
                     >
                       Remove
                     </button>
@@ -1579,7 +1795,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                     value={newObjective}
                     onChange={(e) => setNewObjective(e.target.value)}
                     placeholder="Add another objective bullet point..."
-                    className="flex-1 rounded-lg border border-slate-200 bg-slate-50 focus:bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-emerald-500"
+                    className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1589,7 +1805,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setNewObjective("");
                       }
                     }}
-                    className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition"
+                    className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                   >
                     + Add Bullet
                   </button>
@@ -1600,10 +1816,10 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: SUB_EVENTS (EVENT FORMAT & SCHEDULE) */}
           {enabledSections.includes("SUB_EVENTS") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 space-y-4 shadow-xs">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-black uppercase tracking-wider text-slate-900">
-                  Module: Event Format / Sub-Events &amp; Schedule
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 space-y-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+              <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
+                <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Module &bull; Event Format / Sub-Events &amp; Schedule
                 </h3>
                 <button
                   type="button"
@@ -1619,7 +1835,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   + Add Sub-Event / Round
                 </button>
@@ -1629,12 +1845,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 value={eventFormatSummary}
                 onChange={(e) => setEventFormatSummary(e.target.value)}
                 placeholder="Optional format overview (e.g. Quiz -> Hack -> Pitch -> Final (4 Stages))"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
               {subEvents.map((se, idx) => (
                 <div
                   key={idx}
-                  className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-4"
+                  className="grid gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-4 sm:grid-cols-4"
                 >
                   <input
                     type="text"
@@ -1645,7 +1861,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       setSubEvents(next);
                     }}
                     placeholder="Sub-Event / Round Name (e.g. HACQUIRE)"
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 sm:col-span-2"
+                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
                   />
                   <input
                     type="text"
@@ -1656,7 +1872,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       setSubEvents(next);
                     }}
                     placeholder="Day 1 / 22 August 2026"
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500"
+                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                   <div className="flex gap-2">
                     <input
@@ -1668,14 +1884,15 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setSubEvents(next);
                       }}
                       placeholder="8 AM to 6 PM"
-                      className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500"
+                      className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => setSubEvents(subEvents.filter((_, i) => i !== idx))}
-                      className="text-xs font-bold text-rose-500 hover:text-rose-700 transition"
+                      className="px-2 py-1 text-xs font-medium text-red-600 hover:text-red-700 transition-colors cursor-pointer"
+                      title="Remove sub-event"
                     >
-                      ✕
+                      &times;
                     </button>
                   </div>
                   <textarea
@@ -1687,7 +1904,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       setSubEvents(next);
                     }}
                     placeholder="Describe this sub-event or round..."
-                    className="rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-900 focus:border-emerald-500 sm:col-span-4"
+                    className="rounded-lg border border-zinc-200 bg-white p-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-4"
                   />
                 </div>
               ))}
@@ -1696,49 +1913,49 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: GUIDELINES */}
           {enabledSections.includes("GUIDELINES") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 space-y-3 shadow-xs">
-              <h3 className="text-sm font-black uppercase tracking-wider text-slate-900">
-                Module: Target Audience &amp; Participation Guidelines
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 space-y-3 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+              <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 pb-2 border-b border-zinc-100">
+                Module &bull; Target Audience &amp; Participation Guidelines
               </h3>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Target Participants</label>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600">Target Participants</label>
                   <input
                     type="text"
                     value={guidelines.participantsYear}
                     onChange={(e) =>
                       setGuidelines({ ...guidelines, participantsYear: e.target.value })
                     }
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500"
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Eligibility</label>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600">Eligibility</label>
                   <input
                     type="text"
                     value={guidelines.eligibility}
                     onChange={(e) => setGuidelines({ ...guidelines, eligibility: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500"
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Team Size / Formation</label>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600">Team Size / Formation</label>
                   <input
                     type="text"
                     value={guidelines.teamSize}
                     onChange={(e) => setGuidelines({ ...guidelines, teamSize: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500"
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Advancement / Selection</label>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600">Advancement / Selection</label>
                   <input
                     type="text"
                     value={guidelines.advancementRules}
                     onChange={(e) =>
                       setGuidelines({ ...guidelines, advancementRules: e.target.value })
                     }
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500"
+                    className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                 </div>
               </div>
@@ -1747,16 +1964,16 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: VENUE REQUIREMENTS (Maps to VENUE Department Mail) */}
           {enabledSections.includes("VENUE") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center">
-                    A. Venue Requirements{" "}
-                    <span className="ml-2.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                  <h3 className="text-sm font-semibold text-zinc-900 flex flex-wrap items-center gap-2">
+                    <span>A. Venue Requirements</span>
+                    <span className="rounded-md border border-zinc-200/80 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
                       Maps to Estate &amp; Venue Dept Mail
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Specify halls, auditoriums, or open grounds required for each day of the event.
                   </p>
                 </div>
@@ -1776,7 +1993,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-xs"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   + Add Venue Row
                 </button>
@@ -1786,7 +2003,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 {venueRequirements.map((v, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-6 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-6 items-center"
                   >
                     <select
                       aria-label="Venue Type Preset"
@@ -1804,7 +2021,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         }
                         setVenueRequirements(next);
                       }}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.VENUE.map((opt) => (
                         <option key={opt} value={opt}>
@@ -1821,7 +2038,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setVenueRequirements(next);
                       }}
                       placeholder="Venue (e.g. Lecture Hall)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -1832,7 +2049,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setVenueRequirements(next);
                       }}
                       placeholder="Campus (e.g. Campus 25)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -1843,7 +2060,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setVenueRequirements(next);
                       }}
                       placeholder="Date (e.g. 20th Sept 2026)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -1854,7 +2071,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setVenueRequirements(next);
                       }}
                       placeholder="Timings (e.g. 8:30 AM - 7:30 PM)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <div className="flex items-center gap-2">
                       <input
@@ -1867,7 +2084,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           setVenueRequirements(next);
                         }}
                         placeholder="Qty"
-                        className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                        className="w-16 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <input
                         type="text"
@@ -1878,17 +2095,17 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           setVenueRequirements(next);
                         }}
                         placeholder="Details / Requirements"
-                        className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                        className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setVenueRequirements(venueRequirements.filter((_, i) => i !== idx))
                         }
-                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove row"
                       >
-                        ✕
+                        &times;
                       </button>
                     </div>
                   </div>
@@ -1899,16 +2116,16 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: TECHNICAL REQUIREMENTS (Maps to TECHNICAL Department Mail) */}
           {enabledSections.includes("TECHNICAL") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center">
-                    B. Technical, Sound &amp; Electrical Requirements{" "}
-                    <span className="ml-2.5 rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-0.5 text-[10px] font-semibold text-cyan-800">
+                  <h3 className="text-sm font-semibold text-zinc-900 flex flex-wrap items-center gap-2">
+                    <span>B. Technical, Sound &amp; Electrical Requirements</span>
+                    <span className="rounded-md border border-zinc-200/80 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
                       Maps to Technical &amp; Sound/AV Dept Mail
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Request microphones, projectors, PA sound systems, and electricity points.
                   </p>
                 </div>
@@ -1928,7 +2145,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="rounded-xl border border-cyan-200 bg-cyan-50 px-3.5 py-1.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 transition shadow-xs"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   + Add Technical Row
                 </button>
@@ -1938,7 +2155,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 {technicalRequirements.map((t, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-6 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-6 items-center"
                   >
                     <select
                       aria-label="Technical Item Preset"
@@ -1956,7 +2173,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         }
                         setTechnicalRequirements(next);
                       }}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.TECHNICAL.map((opt) => (
                         <option key={opt} value={opt}>
@@ -1973,7 +2190,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setTechnicalRequirements(next);
                       }}
                       placeholder="Item name"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -1984,7 +2201,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setTechnicalRequirements(next);
                       }}
                       placeholder="Qty (e.g. 2)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -1995,7 +2212,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setTechnicalRequirements(next);
                       }}
                       placeholder="Dates"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2006,7 +2223,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setTechnicalRequirements(next);
                       }}
                       placeholder="Venue / Campus"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <div className="flex items-center gap-2">
                       <input
@@ -2018,17 +2235,17 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           setTechnicalRequirements(next);
                         }}
                         placeholder="Details"
-                        className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-200 transition"
+                        className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setTechnicalRequirements(technicalRequirements.filter((_, i) => i !== idx))
                         }
-                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove row"
                       >
-                        ✕
+                        &times;
                       </button>
                     </div>
                   </div>
@@ -2039,16 +2256,16 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: FOOD & ACCOMMODATION REQUIREMENTS */}
           {enabledSections.includes("FOOD") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center">
-                    C. Accommodation &amp; Food Requirements{" "}
-                    <span className="ml-2.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                  <h3 className="text-sm font-semibold text-zinc-900 flex flex-wrap items-center gap-2">
+                    <span>C. Accommodation &amp; Food Requirements</span>
+                    <span className="rounded-md border border-zinc-200/80 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
                       Maps to Hospitality &amp; Catering Dept Mail
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Food packets, water bottles, and guest accommodation requirements.
                   </p>
                 </div>
@@ -2066,7 +2283,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 transition shadow-xs"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   + Add Food / Hospitality Row
                 </button>
@@ -2076,7 +2293,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 {foodRequirements.map((f, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-5 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-5 items-center"
                   >
                     <select
                       aria-label="Food Item Preset"
@@ -2094,7 +2311,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         }
                         setFoodRequirements(next);
                       }}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-500 focus:ring-1 focus:ring-amber-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.FOOD.map((opt) => (
                         <option key={opt} value={opt}>
@@ -2111,7 +2328,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setFoodRequirements(next);
                       }}
                       placeholder="Requirement Item"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-500 focus:ring-1 focus:ring-amber-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2122,7 +2339,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setFoodRequirements(next);
                       }}
                       placeholder="Qty (e.g. 250)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-500 focus:ring-1 focus:ring-amber-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2133,7 +2350,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setFoodRequirements(next);
                       }}
                       placeholder="Dates"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-500 focus:ring-1 focus:ring-amber-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <div className="flex items-center gap-2">
                       <input
@@ -2145,17 +2362,17 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           setFoodRequirements(next);
                         }}
                         placeholder="Details"
-                        className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-500 focus:ring-1 focus:ring-amber-200 transition"
+                        className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setFoodRequirements(foodRequirements.filter((_, i) => i !== idx))
                         }
-                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove row"
                       >
-                        ✕
+                        &times;
                       </button>
                     </div>
                   </div>
@@ -2166,16 +2383,16 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: MARKETING & LOGISTICS REQUIREMENTS */}
           {enabledSections.includes("MARKETING") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center">
-                    D. Marketing, Promotion &amp; Logistics Requirements{" "}
-                    <span className="ml-2.5 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-[10px] font-semibold text-purple-800">
+                  <h3 className="text-sm font-semibold text-zinc-900 flex flex-wrap items-center gap-2">
+                    <span>D. Marketing, Promotion &amp; Logistics Requirements</span>
+                    <span className="rounded-md border border-zinc-200/80 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
                       Maps to Publicity &amp; Registrar Dept Mail
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Standees, posters, desk marketing setup, social media blasts, and vehicle entry permissions.
                   </p>
                 </div>
@@ -2194,7 +2411,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="rounded-xl border border-purple-200 bg-purple-50 px-3.5 py-1.5 text-xs font-bold text-purple-800 hover:bg-purple-100 transition shadow-xs"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   + Add Marketing Row
                 </button>
@@ -2204,7 +2421,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 {marketingRequirements.map((m, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-5 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-5 items-center"
                   >
                     <select
                       aria-label="Marketing Item Preset"
@@ -2222,7 +2439,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         }
                         setMarketingRequirements(next);
                       }}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-purple-500 focus:ring-1 focus:ring-purple-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.MARKETING.map((opt) => (
                         <option key={opt} value={opt}>
@@ -2239,7 +2456,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setMarketingRequirements(next);
                       }}
                       placeholder="Item / Requirement"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-purple-500 focus:ring-1 focus:ring-purple-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2250,7 +2467,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setMarketingRequirements(next);
                       }}
                       placeholder="Campuses (e.g. Campus 3, 6, 25)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-purple-500 focus:ring-1 focus:ring-purple-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2261,7 +2478,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setMarketingRequirements(next);
                       }}
                       placeholder="Date / Interval (e.g. 03/08 - 20/08)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-purple-500 focus:ring-1 focus:ring-purple-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <div className="flex items-center gap-2">
                       <input
@@ -2273,17 +2490,17 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           setMarketingRequirements(next);
                         }}
                         placeholder="Purpose / Details"
-                        className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-purple-500 focus:ring-1 focus:ring-purple-200 transition"
+                        className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           setMarketingRequirements(marketingRequirements.filter((_, i) => i !== idx))
                         }
-                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove row"
                       >
-                        ✕
+                        &times;
                       </button>
                     </div>
                   </div>
@@ -2294,18 +2511,18 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: BUDGET BREAKDOWN TABLE */}
           {enabledSections.includes("BUDGET") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center">
-                    Module: Budget Breakdown Table{" "}
-                    <span className="ml-2.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                  <h3 className="text-sm font-semibold text-zinc-900 flex flex-wrap items-center gap-2">
+                    <span>Module &bull; Budget Breakdown Table</span>
+                    <span className="rounded-md border border-zinc-200/80 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
                       Auto-Calculates INR Words &amp; Finance Mail
                     </span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-1">
                     Total:{" "}
-                    <strong className="text-emerald-700 font-bold">
+                    <strong className="font-mono tabular-nums text-zinc-900 font-semibold">
                       Rs. {formatIndianCurrency(computedBudgetTotal)}/-
                     </strong>{" "}
                     ({computedBudgetWords})
@@ -2326,7 +2543,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-xs"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   + Add Budget Item
                 </button>
@@ -2336,7 +2553,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 {budgetItems.map((b, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-6 items-center"
+                    className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-6 items-center"
                   >
                     <select
                       aria-label="Budget Item Preset"
@@ -2361,7 +2578,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         }
                         setBudgetItems(next);
                       }}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       {SMART_ITEM_PRESETS.BUDGET.map((p) => (
                         <option key={p.label} value={p.label}>
@@ -2378,7 +2595,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setBudgetItems(next);
                       }}
                       placeholder="Particulars / Item Name"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition sm:col-span-2"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
                     />
                     <input
                       type="text"
@@ -2393,7 +2610,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setBudgetItems(next);
                       }}
                       placeholder="Qty (e.g. 25)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <input
                       type="text"
@@ -2408,7 +2625,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setBudgetItems(next);
                       }}
                       placeholder="Unit Price (INR)"
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-200 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <div className="flex items-center gap-2">
                       <input
@@ -2419,15 +2636,15 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           next[idx].totalCost = parseInt(e.target.value, 10) || 0;
                           setBudgetItems(next);
                         }}
-                        className="flex-1 rounded-lg border border-emerald-300 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-bold text-emerald-800 focus:border-emerald-500 focus:bg-white transition"
+                        className="flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setBudgetItems(budgetItems.filter((_, i) => i !== idx))}
-                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove item"
                       >
-                        ✕
+                        &times;
                       </button>
                     </div>
                   </div>
@@ -2438,13 +2655,13 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: REVENUE MODEL */}
           {enabledSections.includes("REVENUE") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center">
-                    Module: Revenue Model (Registration Fees &amp; Sponsorships)
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    Module &bull; Revenue Model (Registration Fees &amp; Sponsorships)
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Estimated external funds or participant entry tickets offsetting the event budget.
                   </p>
                 </div>
@@ -2456,14 +2673,14 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       { slNo: revenueItems.length + 1, source: "Sponsorship", amountFormula: "50000", total: 50000 },
                     ])
                   }
-                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-xs"
+                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                 >
                   + Add Revenue Source
                 </button>
               </div>
               <div className="space-y-2.5">
                 {revenueItems.map((r, idx) => (
-                  <div key={idx} className="grid gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-4 items-center">
+                  <div key={idx} className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-4 items-center">
                     <input
                       type="text"
                       value={r.source}
@@ -2473,7 +2690,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setRevenueItems(next);
                       }}
                       placeholder="Source (e.g. Participants Registration)"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-emerald-500 transition sm:col-span-2"
+                      className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
                     />
                     <input
                       type="text"
@@ -2484,7 +2701,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         setRevenueItems(next);
                       }}
                       placeholder="Formula (e.g. 200x1000)"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-emerald-500 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-mono tabular-nums text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     />
                     <div className="flex items-center gap-2">
                       <input
@@ -2496,15 +2713,15 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           setRevenueItems(next);
                         }}
                         placeholder="Total Rs."
-                        className="flex-1 rounded-lg border border-emerald-300 bg-emerald-50/70 px-3 py-1.5 text-xs font-bold text-emerald-800 focus:border-emerald-500 focus:bg-white transition"
+                        className="flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-mono tabular-nums font-semibold text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setRevenueItems(revenueItems.filter((_, i) => i !== idx))}
-                        className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                        className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                         title="Remove source"
                       >
-                        ✕
+                        &times;
                       </button>
                     </div>
                   </div>
@@ -2515,12 +2732,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* MODULE: SPEAKER / GUEST DETAILS */}
           {enabledSections.includes("SPEAKER") && (
-            <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs space-y-4">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Module: Speaker / Guest Profile &amp; Fee Breakdown
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="pb-2 border-b border-zinc-100">
+                <h3 className="text-sm font-semibold text-zinc-900">
+                  Module &bull; Speaker / Guest Profile &amp; Fee Breakdown
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-zinc-500 mt-0.5">
                   Guest background and point-of-contact details for institutional hospitality &amp; honorarium coordination.
                 </p>
               </div>
@@ -2530,14 +2747,14 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                   value={speakerDetails.name}
                   onChange={(e) => setSpeakerDetails({ ...speakerDetails, name: e.target.value })}
                   placeholder="Speaker Name (e.g. Rajat Sood)"
-                  className="rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-emerald-500 transition"
+                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                 />
                 <input
                   type="text"
                   value={speakerDetails.title}
                   onChange={(e) => setSpeakerDetails({ ...speakerDetails, title: e.target.value })}
                   placeholder="Title / Credentials"
-                  className="rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-emerald-500 transition"
+                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                 />
                 <input
                   type="text"
@@ -2546,7 +2763,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                     setSpeakerDetails({ ...speakerDetails, managerContact: e.target.value })
                   }
                   placeholder="Manager Contact Info"
-                  className="rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-emerald-500 transition"
+                  className="rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3.5 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                 />
               </div>
               <textarea
@@ -2554,19 +2771,19 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 value={speakerDetails.bio}
                 onChange={(e) => setSpeakerDetails({ ...speakerDetails, bio: e.target.value })}
                 placeholder="Speaker biography & achievements..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white p-3 text-xs text-slate-900 focus:border-emerald-500 transition"
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white p-3 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
               />
             </div>
           )}
 
           {/* MANUAL SIGNATORY BLOCK BUILDER */}
-          <div className="rounded-3xl border border-slate-200/90 bg-white p-6 shadow-xs space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm font-semibold text-zinc-900">
                   Physical Signatory Blocks on Printed Document
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-zinc-500 mt-0.5">
                   Add, remove, or customize the signature placeholders printed on the Notesheet (Page 1) and Proposal Footer.
                 </p>
               </div>
@@ -2583,7 +2800,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                     },
                   ])
                 }
-                className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition shadow-xs"
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
               >
                 + Add Signatory Block
               </button>
@@ -2593,7 +2810,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               {signatories.map((sig, idx) => (
                 <div
                   key={idx}
-                  className="grid gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-4 items-center"
+                  className="grid gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-3.5 sm:grid-cols-4 items-center"
                 >
                   <input
                     type="text"
@@ -2604,7 +2821,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       setSignatories(next);
                     }}
                     placeholder="Optional Name (e.g. Dr. Ajit Kumar Pasayat)"
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 transition"
+                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                   />
                   <input
                     type="text"
@@ -2616,7 +2833,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       setSignatories(next);
                     }}
                     placeholder="Designation (e.g. FIC, FED KIIT / Registrar)"
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 transition sm:col-span-2"
+                    className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none sm:col-span-2"
                   />
                   <div className="flex items-center gap-2">
                     <select
@@ -2627,7 +2844,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         next[idx].location = e.target.value;
                         setSignatories(next);
                       }}
-                      className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-emerald-500 transition"
+                      className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                     >
                       <option value="FOOTER">Proposal Footer</option>
                       <option value="NOTESHEET">Page 1 Notesheet</option>
@@ -2636,10 +2853,10 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                     <button
                       type="button"
                       onClick={() => setSignatories(signatories.filter((_, i) => i !== idx))}
-                      className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                       title="Remove block"
                     >
-                      ✕
+                      &times;
                     </button>
                   </div>
                 </div>
@@ -2649,13 +2866,13 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* ==================== MODULE: SECURITY & CROWD MANAGEMENT REQUIREMENTS ==================== */}
           {enabledSections.includes("SECURITY") && (
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                    <span>🛡️</span> Module: Campus Security &amp; Crowd Control Requisitions
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    Module &bull; Campus Security &amp; Crowd Control Requisitions
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Requisition security personnel, gate access checkpoints, barricading, and night surveillance directly with Campus Security.
                   </p>
                 </div>
@@ -2675,15 +2892,15 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
                 >
                   + Add Security Row
                 </button>
               </div>
 
               {/* Quick Preset Buttons */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-[11px] font-bold text-slate-400">Quick Presets:</span>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] font-medium text-zinc-400 mr-1">Presets:</span>
                 {SMART_ITEM_PRESETS.SECURITY.slice(0, 5).map((preset, idx) => (
                   <button
                     key={idx}
@@ -2701,7 +2918,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         },
                       ])
                     }
-                    className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[11px] font-bold text-blue-700 hover:bg-blue-100 transition cursor-pointer"
+                    className="px-2.5 py-1 rounded-md bg-zinc-50 border border-zinc-200/80 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
                   >
                     + {preset}
                   </button>
@@ -2709,9 +2926,9 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               </div>
 
               {securityRequirements.map((sec, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center p-3 rounded-2xl bg-slate-50/70 border border-slate-200">
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center p-3.5 rounded-xl bg-zinc-50/40 border border-zinc-200/80">
                   <div className="sm:col-span-3">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Requisition Type</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Requisition Type</label>
                     <input
                       type="text"
                       value={sec.securityType}
@@ -2720,11 +2937,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].securityType = e.target.value;
                         setSecurityRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Campus / Gate</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Campus / Gate</label>
                     <input
                       type="text"
                       value={sec.campus}
@@ -2733,11 +2950,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].campus = e.target.value;
                         setSecurityRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Timings</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Timings</label>
                     <input
                       type="text"
                       value={sec.timings}
@@ -2746,11 +2963,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].timings = e.target.value;
                         setSecurityRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white font-mono tabular-nums focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-1">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Qty</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Qty</label>
                     <input
                       type="number"
                       min={1}
@@ -2760,11 +2977,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].quantity = Number(e.target.value) || 1;
                         setSecurityRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white text-center"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white font-mono tabular-nums text-center focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-3">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Details / Gate Protocol</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Details / Gate Protocol</label>
                     <input
                       type="text"
                       value={sec.details}
@@ -2773,14 +2990,14 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].details = e.target.value;
                         setSecurityRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-1 text-right">
                     <button
                       type="button"
                       onClick={() => setSecurityRequirements(securityRequirements.filter((_, i) => i !== idx))}
-                      className="text-rose-600 hover:text-rose-800 font-black text-sm"
+                      className="px-2 py-1 text-red-600 hover:text-red-700 font-medium text-sm cursor-pointer"
                       title="Remove row"
                     >
                       &times;
@@ -2793,13 +3010,13 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* ==================== MODULE: DIGNITARY FELICITATION & PROTOCOL MATERIAL ==================== */}
           {enabledSections.includes("FELICITATION") && (
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                    <span>💐</span> Module: Dignitary Felicitation &amp; Hospitality Protocol Material
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    Module &bull; Dignitary Felicitation &amp; Hospitality Protocol Material
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Sambalpuri handloom shawls, brass diya lamps, floral bouquets, and official mementos for guests.
                   </p>
                 </div>
@@ -2818,15 +3035,15 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
                 >
                   + Add Material Row
                 </button>
               </div>
 
               {/* Quick Preset Buttons */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-[11px] font-bold text-slate-400">Quick Presets:</span>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] font-medium text-zinc-400 mr-1">Presets:</span>
                 {SMART_ITEM_PRESETS.FELICITATION.slice(0, 5).map((preset, idx) => (
                   <button
                     key={idx}
@@ -2843,7 +3060,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         },
                       ])
                     }
-                    className="px-2.5 py-1 rounded-lg bg-purple-50 border border-purple-200 text-[11px] font-bold text-purple-700 hover:bg-purple-100 transition cursor-pointer"
+                    className="px-2.5 py-1 rounded-md bg-zinc-50 border border-zinc-200/80 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
                   >
                     + {preset}
                   </button>
@@ -2851,9 +3068,9 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
               </div>
 
               {felicitationRequirements.map((fel, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center p-3 rounded-2xl bg-slate-50/70 border border-slate-200">
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center p-3.5 rounded-xl bg-zinc-50/40 border border-zinc-200/80">
                   <div className="sm:col-span-4">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Felicitation Item</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Felicitation Item</label>
                     <input
                       type="text"
                       value={fel.item}
@@ -2862,11 +3079,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].item = e.target.value;
                         setFelicitationRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-1">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Qty</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Qty</label>
                     <input
                       type="number"
                       min={1}
@@ -2876,11 +3093,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].quantity = Number(e.target.value) || 1;
                         setFelicitationRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white text-center"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white font-mono tabular-nums text-center focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-3">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Recipient Dignitary</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Recipient Dignitary</label>
                     <input
                       type="text"
                       value={fel.recipientDignitary}
@@ -2889,11 +3106,11 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].recipientDignitary = e.target.value;
                         setFelicitationRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-3">
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Specifications / Notes</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Specifications / Notes</label>
                     <input
                       type="text"
                       value={fel.details}
@@ -2902,14 +3119,14 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         copy[idx].details = e.target.value;
                         setFelicitationRequirements(copy);
                       }}
-                      className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white"
+                      className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-1 text-right">
                     <button
                       type="button"
                       onClick={() => setFelicitationRequirements(felicitationRequirements.filter((_, i) => i !== idx))}
-                      className="text-rose-600 hover:text-rose-800 font-black text-sm"
+                      className="px-2 py-1 text-red-600 hover:text-red-700 font-medium text-sm cursor-pointer"
                     >
                       &times;
                     </button>
@@ -2921,13 +3138,13 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
           {/* ==================== MODULE: SPONSORS & MEMORANDUM OF UNDERSTANDING (MoU) ==================== */}
           {enabledSections.includes("SPONSORS") && (
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-zinc-100">
                 <div>
-                  <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                    <span>🤝</span> Module: Event Sponsors &amp; Memorandum of Understanding (MoU)
+                  <h3 className="text-sm font-semibold text-zinc-900">
+                    Module &bull; Event Sponsors &amp; Memorandum of Understanding (MoU)
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Track corporate partners, title sponsors, cash/kind contributions, and attach signed MoU copies.
                   </p>
                 </div>
@@ -2949,20 +3166,20 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       },
                     ])
                   }
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
                 >
                   + Add Sponsor Partner
                 </button>
               </div>
 
               {sponsors.map((sp, idx) => (
-                <div key={idx} className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200 space-y-3">
+                <div key={idx} className="p-4 rounded-xl bg-zinc-50/40 border border-zinc-200/80 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-slate-700 uppercase">Sponsor #{idx + 1}</span>
+                    <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">Sponsor #{idx + 1}</span>
                     <button
                       type="button"
                       onClick={() => setSponsors(sponsors.filter((_, i) => i !== idx))}
-                      className="text-rose-600 hover:text-rose-800 font-bold text-xs"
+                      className="text-red-600 hover:text-red-700 font-medium text-xs cursor-pointer"
                     >
                       Remove Sponsor
                     </button>
@@ -2970,7 +3187,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase">Sponsor Company Name *</label>
+                      <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Sponsor Company Name *</label>
                       <input
                         type="text"
                         placeholder="e.g. Red Bull / GitHub"
@@ -2980,12 +3197,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           copy[idx].name = e.target.value;
                           setSponsors(copy);
                         }}
-                        className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-white"
+                        className="w-full text-xs p-2.5 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase">Partnership Tier</label>
+                      <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Partnership Tier</label>
                       <select
                         value={sp.tier}
                         onChange={(e) => {
@@ -2993,7 +3210,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           copy[idx].tier = e.target.value;
                           setSponsors(copy);
                         }}
-                        className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-white font-bold"
+                        className="w-full text-xs p-2.5 rounded-lg border border-zinc-200 bg-white font-medium text-zinc-900 focus:border-zinc-900 focus:outline-none"
                       >
                         {SPONSOR_TIERS.map((tier, tIdx) => (
                           <option key={tIdx} value={tier}>
@@ -3004,7 +3221,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase">Contribution Amount (₹)</label>
+                      <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Contribution Amount (INR)</label>
                       <input
                         type="number"
                         min={0}
@@ -3014,14 +3231,14 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           copy[idx].contributionAmount = Number(e.target.value) || 0;
                           setSponsors(copy);
                         }}
-                        className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-white font-mono"
+                        className="w-full text-xs p-2.5 rounded-lg border border-zinc-200 bg-white font-mono tabular-nums focus:border-zinc-900 focus:outline-none"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase">Contact Person &amp; Email</label>
+                      <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Contact Person &amp; Email</label>
                       <input
                         type="text"
                         placeholder="e.g. John Doe (partner@company.com)"
@@ -3031,12 +3248,12 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                           copy[idx].contactPerson = e.target.value;
                           setSponsors(copy);
                         }}
-                        className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-white"
+                        className="w-full text-xs p-2.5 rounded-lg border border-zinc-200 bg-white focus:border-zinc-900 focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase">Upload Signed MoU (PDF / Scan)</label>
+                      <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Upload Signed MoU (PDF / Scan)</label>
                       <div className="flex items-center gap-2">
                         <input
                           type="file"
@@ -3054,10 +3271,10 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                             };
                             reader.readAsDataURL(file);
                           }}
-                          className="text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-amber-100 file:text-amber-800 hover:file:bg-amber-200 cursor-pointer"
+                          className="text-xs text-zinc-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-zinc-200 file:text-xs file:font-medium file:bg-white file:text-zinc-700 hover:file:bg-zinc-50 cursor-pointer"
                         />
                         {sp.mouFileName && (
-                          <span className="text-[11px] font-bold text-emerald-700 truncate max-w-[140px]">
+                          <span className="text-[11px] font-medium text-emerald-700 truncate max-w-[140px]">
                             ✓ {sp.mouFileName}
                           </span>
                         )}
@@ -3070,24 +3287,24 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
           )}
 
           {/* ==================== MODULE: PROMOTIONAL BANNERS, POSTERS & SOCIETY LOGO ARTWORK ==================== */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-6">
-            <div className="pb-3 border-b border-slate-100">
-              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <span>🎨</span> Module: Promotional Banners, Posters &amp; Society Letterhead Branding
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-6">
+            <div className="pb-3 border-b border-zinc-100">
+              <h3 className="text-sm font-semibold text-zinc-900">
+                Module &bull; Promotional Banners, Posters &amp; Society Letterhead Branding
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-zinc-500 mt-0.5">
                 Upload production-ready flex banners (with standard dimensions), official posters, and society emblems for printable letterheads.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               {/* 1. Event Banner Flex */}
-              <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/60 space-y-3">
-                <span className="text-xs font-black uppercase text-emerald-800 block">
+              <div className="border border-zinc-200/80 rounded-xl p-4 bg-zinc-50/40 space-y-3">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-700 block">
                   1. Stage &amp; Entrance Banner Flex
                 </span>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Standard Format &amp; Sizing</label>
+                  <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Standard Format &amp; Sizing</label>
                   <select
                     value={bannerDetails.format}
                     onChange={(e) => {
@@ -3099,7 +3316,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                         material: selected?.material || "Star Flex",
                       });
                     }}
-                    className="w-full text-xs p-2 rounded-xl border border-slate-200 bg-white font-bold"
+                    className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white font-medium text-zinc-900"
                   >
                     {BANNER_FORMAT_PRESETS.map((bp, bIdx) => (
                       <option key={bIdx} value={bp.label}>
@@ -3111,27 +3328,27 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
 
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Dimensions</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Dimensions</label>
                     <input
                       type="text"
                       value={bannerDetails.dimensions}
                       onChange={(e) => setBannerDetails({ ...bannerDetails, dimensions: e.target.value })}
-                      className="w-full text-xs p-1.5 rounded-lg border border-slate-200 bg-white font-bold"
+                      className="w-full text-xs p-1.5 rounded-lg border border-zinc-200 bg-white font-mono tabular-nums font-medium"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase">Flex Material</label>
+                    <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Flex Material</label>
                     <input
                       type="text"
                       value={bannerDetails.material}
                       onChange={(e) => setBannerDetails({ ...bannerDetails, material: e.target.value })}
-                      className="w-full text-xs p-1.5 rounded-lg border border-slate-200 bg-white"
+                      className="w-full text-xs p-1.5 rounded-lg border border-zinc-200 bg-white"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Upload Banner Artwork</label>
+                  <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Upload Banner Artwork</label>
                   <input
                     type="file"
                     accept="image/*,.pdf"
@@ -3149,30 +3366,31 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       };
                       reader.readAsDataURL(file);
                     }}
-                    className="text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-100 file:text-emerald-800 hover:file:bg-emerald-200 cursor-pointer"
+                    className="text-xs text-zinc-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border file:border-zinc-200 file:text-xs file:font-medium file:bg-white file:text-zinc-700 hover:file:bg-zinc-50 cursor-pointer"
                   />
                 </div>
 
                 {bannerDetails.dataUrl && bannerDetails.dataUrl.startsWith("data:image") && (
+                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={bannerDetails.dataUrl}
                     alt="Banner preview"
-                    className="w-full h-24 object-contain rounded-xl bg-white border border-slate-200"
+                    className="w-full h-24 object-contain rounded-lg bg-white border border-zinc-200/80"
                   />
                 )}
               </div>
 
               {/* 2. Official Poster */}
-              <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/60 space-y-3">
-                <span className="text-xs font-black uppercase text-indigo-800 block">
+              <div className="border border-zinc-200/80 rounded-xl p-4 bg-zinc-50/40 space-y-3">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-700 block">
                   2. Official Event Poster
                 </span>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Print / Digital Format</label>
+                  <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Print / Digital Format</label>
                   <select
                     value={posterDetails.format}
                     onChange={(e) => setPosterDetails({ ...posterDetails, format: e.target.value })}
-                    className="w-full text-xs p-2 rounded-xl border border-slate-200 bg-white font-bold"
+                    className="w-full text-xs p-2 rounded-lg border border-zinc-200 bg-white font-medium text-zinc-900"
                   >
                     {POSTER_FORMAT_PRESETS.map((pp, pIdx) => (
                       <option key={pIdx} value={pp.label}>
@@ -3183,7 +3401,7 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Upload Poster Artwork</label>
+                  <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Upload Poster Artwork</label>
                   <input
                     type="file"
                     accept="image/*,.pdf"
@@ -3201,30 +3419,31 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       };
                       reader.readAsDataURL(file);
                     }}
-                    className="text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-100 file:text-indigo-800 hover:file:bg-indigo-200 cursor-pointer"
+                    className="text-xs text-zinc-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border file:border-zinc-200 file:text-xs file:font-medium file:bg-white file:text-zinc-700 hover:file:bg-zinc-50 cursor-pointer"
                   />
                 </div>
 
                 {posterDetails.dataUrl && posterDetails.dataUrl.startsWith("data:image") && (
+                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={posterDetails.dataUrl}
                     alt="Poster preview"
-                    className="w-full h-24 object-contain rounded-xl bg-white border border-slate-200"
+                    className="w-full h-24 object-contain rounded-lg bg-white border border-zinc-200/80"
                   />
                 )}
               </div>
 
               {/* 3. Society Emblem (For Printable Header) */}
-              <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/60 space-y-3">
-                <span className="text-xs font-black uppercase text-purple-800 block">
+              <div className="border border-zinc-200/80 rounded-xl p-4 bg-zinc-50/40 space-y-3">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-700 block">
                   3. Society Logo (Document Header)
                 </span>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-zinc-500 leading-relaxed">
                   Embeds your society crest right into the printable A4 letterhead alongside the KIIT &amp; KSAC logos.
                 </p>
 
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Upload Transparent Logo (PNG)</label>
+                  <label className="block text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-1">Upload Transparent Logo (PNG)</label>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -3241,20 +3460,21 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
                       };
                       reader.readAsDataURL(file);
                     }}
-                    className="text-xs text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-purple-100 file:text-purple-800 hover:file:bg-purple-200 cursor-pointer"
+                    className="text-xs text-zinc-500 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border file:border-zinc-200 file:text-xs file:font-medium file:bg-white file:text-zinc-700 hover:file:bg-zinc-50 cursor-pointer"
                   />
                 </div>
 
                 {societyLogo.dataUrl && (
-                  <div className="flex items-center gap-3 p-2 bg-white rounded-xl border border-slate-200">
+                  <div className="flex items-center gap-3 p-2.5 bg-white rounded-lg border border-zinc-200/80">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={societyLogo.dataUrl}
                       alt="Society Logo preview"
                       className="w-12 h-12 object-contain rounded"
                     />
                     <div className="text-xs">
-                      <strong className="block text-slate-800 truncate">{societyLogo.fileName}</strong>
-                      <span className="text-[10px] text-emerald-700 font-bold">✓ Ready for Letterhead Print</span>
+                      <strong className="block font-medium text-zinc-900 truncate">{societyLogo.fileName}</strong>
+                      <span className="text-[11px] text-emerald-700 font-medium">✓ Ready for Letterhead Print</span>
                     </div>
                   </div>
                 )}
@@ -3262,37 +3482,35 @@ export default function StudentEventProposals({ user, authorizedSocieties }: Pro
             </div>
           </div>
 
-
           {/* SUBMIT / SAVE ACTIONS */}
-          <div className="sticky bottom-4 z-20 flex flex-wrap items-center justify-end gap-3 rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-lg backdrop-blur-md">
+          <div className="sticky bottom-4 z-20 flex flex-wrap items-center justify-end gap-2.5 rounded-2xl border border-zinc-200/90 bg-white/95 p-4 shadow-sm backdrop-blur-md">
             <button
               type="button"
               onClick={() => {
                 setSelectedProposal(buildLiveProposalSnapshot());
                 setViewMode("preview");
               }}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition shadow-xs flex items-center gap-1.5"
+              className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
             >
-              <span>👁️</span> Preview Formal Document (A4)
+              Preview Formal Document (A4)
             </button>
             <button
               type="button"
               disabled={saving}
               onClick={() => handleSaveOrSubmit(true)}
-              className="rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50 transition shadow-xs flex items-center gap-1.5"
+              className="rounded-lg border border-zinc-200 bg-zinc-100 px-4 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-200 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              <span>💾</span> Save as Draft
+              Save as Draft
             </button>
             <button
               type="button"
               disabled={saving}
               onClick={() => handleSaveOrSubmit(false)}
-              className="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-700/20 hover:bg-emerald-700 disabled:opacity-50 transition flex items-center gap-1.5"
+              className="rounded-lg bg-zinc-900 px-5 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              <span>🚀</span>
               {saving
                 ? "Submitting to Dean KSAC..."
-                : "Submit Event Proposal to Dean KSAC"}
+                : "Submit Event Proposal"}
             </button>
           </div>
         </div>

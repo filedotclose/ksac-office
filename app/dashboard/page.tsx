@@ -7,33 +7,52 @@ import Navbar from "@/components/Navbar";
 import StudentEventProposals from "@/components/dashboard/StudentEventProposals";
 import DeanEventController from "@/components/dashboard/DeanEventController";
 import FICViewController from "@/components/dashboard/FICViewController";
+import SuperadminUserManager from "@/components/dashboard/SuperadminUserManager";
+import {
+  isAuthorizedForEventProposal,
+  isDeanOrSuperAdmin,
+  isFicRole,
+  isKsacAdminRole,
+  isSuperAdminRole,
+} from "@/lib/eventProposalPresets";
 
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<IUser | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [activeView, setActiveView] = useState<"controller" | "fic" | "builder">("controller");
+  const [activeView, setActiveView] = useState<"controller" | "fic" | "builder" | "users">("controller");
+  const [externalEditProposal, setExternalEditProposal] = useState<any | null>(null);
 
   useEffect(() => {
     async function loadUser() {
       try {
-        const res = await fetch("/api/auth/me");
+        let res = await fetch("/api/auth/me");
+        if (res.status === 401) {
+          const refreshRes = await fetch("/api/auth/refresh", { method: "POST" }).catch(() => null);
+          if (refreshRes && refreshRes.ok) {
+            res = await fetch("/api/auth/me");
+          }
+        }
         if (!res.ok) {
-          router.replace("/login");
+          router.replace("/login?redirect=/dashboard");
           return;
         }
         const data = await res.json();
+        if (!isAuthorizedForEventProposal(data.user)) {
+          router.replace("/landing");
+          return;
+        }
         setUser(data.user);
-        if (data.user?.role === "dean" || data.user?.role === "admin") {
+        if (isDeanOrSuperAdmin(data.user) || isKsacAdminRole(data.user)) {
           setActiveView("controller");
-        } else if (data.user?.role === "fic") {
+        } else if (isFicRole(data.user)) {
           setActiveView("fic");
         } else {
           setActiveView("builder");
         }
       } catch (err) {
         console.error("Auth check failed:", err);
-        router.replace("/login");
+        router.replace("/login?redirect=/dashboard");
       } finally {
         setLoading(false);
       }
@@ -43,9 +62,11 @@ export default function DashboardPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#f7fbf8] text-slate-600">
-        <div className="w-12 h-12 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="font-bold text-sm tracking-wide text-slate-700">Verifying KSAC Office credentials...</p>
+      <div className="min-h-screen flex flex-col items-center justify-center bg-zinc-50 text-zinc-600 space-y-3">
+        <div className="w-7 h-7 border-2 border-zinc-300 border-t-zinc-900 rounded-full animate-spin" />
+        <p className="text-[11px] font-medium tracking-wider uppercase text-zinc-500">
+          Verifying credentials...
+        </p>
       </div>
     );
   }
@@ -54,67 +75,120 @@ export default function DashboardPage() {
     return null;
   }
 
-  const isDeanOrAdmin = user.role === "dean" || user.role === "admin";
-  const isFIC = user.role === "fic";
-  const authorizedSocieties = Array.isArray(user.societyPositions) && user.societyPositions.length > 0
-    ? user.societyPositions
-    : user.society
-    ? [{ society: user.society, position: user.position || "President" }]
-    : [{ society: "KSAC", position: "Lead" }];
+  const isSuperAdmin = isSuperAdminRole(user);
+  const isDeanOrSuper = isDeanOrSuperAdmin(user);
+  const isKsacAdmin = isKsacAdminRole(user);
+  const isFic = isFicRole(user);
+  const isLead = isAuthorizedForEventProposal(user);
+
+  if (!isLead) {
+    return null;
+  }
+
+  const defaultLeadPos =
+    user.role === "vice_president" || user.position?.toLowerCase().includes("vice")
+      ? "Vice-President"
+      : "President";
+
+  const authorizedSocieties =
+    Array.isArray(user.societyPositions) && user.societyPositions.length > 0
+      ? user.societyPositions
+      : user.society && user.society.toLowerCase() !== "general student body"
+      ? [{ society: user.society, position: user.position || (isLead ? defaultLeadPos : "Student") }]
+      : isLead
+      ? [{ society: "KSAC", position: defaultLeadPos }]
+      : [{ society: "General Student Body", position: "Student" }];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f7fbf8]">
+    <div className="relative min-h-screen flex flex-col bg-zinc-50 text-zinc-900">
       <Navbar user={user} onLogout={() => router.replace("/login")} />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8">
-        {/* Institutional Authority Navigation for Dean / Admin */}
-        {isDeanOrAdmin && (
-          <div className="mb-6 flex items-center justify-between bg-white p-2 sm:p-2.5 rounded-2xl border border-slate-200/80 shadow-2xs">
-            <div className="flex items-center gap-2">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-28 sm:pt-28 md:pt-32 pb-12 sm:pb-16 space-y-6 animate-entrance">
+        {/* Role Switcher for Dean & Superadmin */}
+        {isDeanOrSuper && (
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white p-2.5 rounded-2xl border border-zinc-200/80 shadow-xs">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-zinc-100 border border-zinc-200/80 text-xs">
               <button
+                type="button"
                 onClick={() => setActiveView("controller")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   activeView === "controller"
-                    ? "bg-purple-600 text-white shadow-md shadow-purple-200"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                    ? "bg-zinc-900 text-white"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
                 Dean Controller &amp; Mailer
               </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView("fic")}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    activeView === "fic"
+                      ? "bg-zinc-900 text-white"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  FIC Review Console
+                </button>
+              )}
               <button
-                onClick={() => setActiveView("fic")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
-                  activeView === "fic"
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-200"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                }`}
-              >
-                FIC Review Mode
-              </button>
-              <button
+                type="button"
                 onClick={() => setActiveView("builder")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   activeView === "builder"
-                    ? "bg-emerald-600 text-white shadow-md shadow-emerald-200"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                    ? "bg-zinc-900 text-white"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
-                Proposal Builder &amp; Drafts
+                Proposal Builder &amp; Edit Mode
               </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView("users")}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    activeView === "users"
+                      ? "bg-zinc-900 text-white"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  User &amp; FIC Management
+                </button>
+              )}
             </div>
-            <span className="hidden md:inline-block text-[11px] font-bold text-slate-500 pr-3">
-              Institutional Authority Mode
+            <span className="text-[11px] font-medium text-zinc-500 px-2 hidden sm:inline uppercase tracking-wider">
+              {isSuperAdmin
+                ? "Superadmin • Full System Governance"
+                : "Dean KSAC • Executive Approval & Oversight"}
             </span>
           </div>
         )}
 
-        {/* View switching based on role and selected view */}
-        {isDeanOrAdmin && activeView === "controller" ? (
-          <DeanEventController />
-        ) : (isDeanOrAdmin && activeView === "fic") || isFIC ? (
+        {/* View switching based on strict 6-role RBAC */}
+        {isFic ? (
           <FICViewController user={user} />
+        ) : isKsacAdmin ? (
+          <DeanEventController readOnlyPlanMode={true} />
+        ) : isSuperAdmin && activeView === "users" ? (
+          <SuperadminUserManager />
+        ) : isSuperAdmin && activeView === "fic" ? (
+          <FICViewController user={user} />
+        ) : isDeanOrSuper && activeView === "controller" ? (
+          <DeanEventController
+            readOnlyPlanMode={false}
+            onEditProposal={(proposal) => {
+              setExternalEditProposal(proposal);
+              setActiveView("builder");
+            }}
+          />
         ) : (
-          <StudentEventProposals user={user} authorizedSocieties={authorizedSocieties} />
+          <StudentEventProposals
+            user={user}
+            authorizedSocieties={authorizedSocieties}
+            initialProposalToEdit={externalEditProposal}
+            onClearExternalEdit={() => setExternalEditProposal(null)}
+          />
         )}
       </main>
     </div>

@@ -5,7 +5,15 @@ import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
 import { formatIndianCurrency, numberToIndianRupeeWords } from "@/lib/eventProposalPresets";
 import EventProposalDocument from "./EventProposalDocument";
 
-export default function DeanEventController() {
+interface DeanEventControllerProps {
+  readOnlyPlanMode?: boolean;
+  onEditProposal?: (proposal: any) => void;
+}
+
+export default function DeanEventController({
+  readOnlyPlanMode = false,
+  onEditProposal,
+}: DeanEventControllerProps) {
   const [subTab, setSubTab] = useState<"proposals" | "rough_requests" | "budget_table" | "society_files" | "directory">("proposals");
   const [roughRequests, setRoughRequests] = useState<any[]>([]);
   const [budgets, setBudgets] = useState<any[]>([]);
@@ -295,37 +303,50 @@ export default function DeanEventController() {
 
   const getStatusBadge = (status: string) => {
     switch (status) {
-      case "SUBMITTED":
-        return "bg-amber-50 text-amber-800 border-amber-200 ring-1 ring-amber-300/40";
       case "APPROVED":
-        return "bg-emerald-50 text-emerald-800 border-emerald-200 ring-1 ring-emerald-300/40";
-      case "SIGNED_SOFTCOPY_SUBMITTED":
-        return "bg-sky-50 text-sky-800 border-sky-200 ring-1 ring-sky-300/40";
-      case "COMPLETED":
-        return "bg-purple-50 text-purple-800 border-purple-200 ring-1 ring-purple-300/40";
-      case "REVISION_REQUESTED":
-        return "bg-orange-50 text-orange-800 border-orange-200 ring-1 ring-orange-300/40";
+        return "bg-emerald-50 text-emerald-800 border-emerald-200/80";
       case "REJECTED":
-        return "bg-rose-50 text-rose-800 border-rose-200 ring-1 ring-rose-300/40";
+        return "bg-red-50 text-red-700 border-red-200/80";
       default:
-        return "bg-slate-100 text-slate-700 border-slate-200";
+        return "bg-zinc-100 text-zinc-700 border-zinc-200/80";
+    }
+  };
+
+  const getStatusDot = (status: string) => {
+    switch (status) {
+      case "APPROVED":
+        return "bg-emerald-600";
+      case "REJECTED":
+        return "bg-red-600";
+      case "SUBMITTED":
+        return "bg-zinc-700";
+      default:
+        return "bg-zinc-400";
     }
   };
 
   const getStatusLabel = (status: string) => {
     switch (status) {
+      case "PENDING_FIC":
+        return "Awaiting FIC Review";
+      case "PENDING_DEAN":
+        return "FIC Endorsed • Pending Dean";
+      case "REVISION_REQUESTED_FIC":
+        return "FIC Requested Revision";
+      case "REVISION_REQUESTED_DEAN":
+        return "Dean Requested Revision";
       case "SUBMITTED":
-        return "⏳ Pending Review";
+        return "Pending Review";
       case "APPROVED":
-        return "✅ Approved";
+        return "Approved";
       case "SIGNED_SOFTCOPY_SUBMITTED":
-        return "📎 Softcopy Uploaded";
+        return "Softcopy Uploaded";
       case "COMPLETED":
-        return "🏆 Completed";
+        return "Completed";
       case "REVISION_REQUESTED":
-        return "↩️ Revision Requested";
+        return "Revision Requested";
       case "REJECTED":
-        return "❌ Rejected";
+        return "Rejected";
       default:
         return status.replace(/_/g, " ");
     }
@@ -333,7 +354,14 @@ export default function DeanEventController() {
 
   // Filtered Proposals list
   const filteredProposals = proposals.filter((p) => {
-    const matchesStatus = statusFilter === "ALL" ? true : p.status === statusFilter;
+    const matchesStatus =
+      statusFilter === "ALL"
+        ? true
+        : statusFilter === "PENDING_REVIEW"
+        ? ["PENDING_DEAN", "PENDING_FIC", "SUBMITTED"].includes(p.status)
+        : statusFilter === "REVISION"
+        ? ["REVISION_REQUESTED", "REVISION_REQUESTED_FIC", "REVISION_REQUESTED_DEAN"].includes(p.status)
+        : p.status === statusFilter;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return matchesStatus;
     const matchesSearch =
@@ -345,109 +373,116 @@ export default function DeanEventController() {
   });
 
   // KPI Counts
-  const pendingCount = proposals.filter((p) => p.status === "SUBMITTED").length;
+  const pendingDeanCount = proposals.filter((p) => p.status === "PENDING_DEAN" || p.status === "SUBMITTED").length;
+  const pendingFicCount = proposals.filter((p) => p.status === "PENDING_FIC").length;
+  const pendingCount = pendingDeanCount + pendingFicCount;
   const approvedCount = proposals.filter((p) => p.status === "APPROVED").length;
   const softcopyCount = proposals.filter((p) => p.status === "SIGNED_SOFTCOPY_SUBMITTED").length;
   const completedCount = proposals.filter((p) => p.status === "COMPLETED").length;
-  const revisionCount = proposals.filter((p) => p.status === "REVISION_REQUESTED").length;
+  const revisionCount = proposals.filter((p) =>
+    ["REVISION_REQUESTED", "REVISION_REQUESTED_FIC", "REVISION_REQUESTED_DEAN"].includes(p.status)
+  ).length;
 
   return (
     <div className="space-y-6">
-      {/* ==================== 1. LUMINOUS EXECUTIVE CONTROLLER HEADER ==================== */}
-      <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-7 shadow-xs">
-        <div className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none" />
-        <div className="absolute -left-16 -bottom-16 h-56 w-56 rounded-full bg-teal-500/10 blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+      {/* ==================== 1. MINIMALIST EXECUTIVE CONTROLLER HEADER ==================== */}
+      <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 sm:p-8 shadow-[0_1px_3px_0_rgba(0,0,0,0.02)] space-y-5">
+        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-black uppercase tracking-wider text-emerald-800">
-                🏛️ Dean KSAC Authority Center
-              </span>
-              <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                Official Approval &amp; Dispatch Portal
-              </span>
+            <div className="inline-flex items-center gap-2 rounded-md border border-zinc-200/80 bg-zinc-100 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-zinc-700">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+              {readOnlyPlanMode ? "KSAC Admin Operations Center" : "Dean KSAC Authority Center"}
             </div>
-            <h2 className="mt-2.5 text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              Event Approvals &amp; Department Mails
+            <h2 className="mt-2.5 text-2xl sm:text-3xl font-semibold text-zinc-900 tracking-tight">
+              {readOnlyPlanMode
+                ? "KSAC Administration & Department Dispatch"
+                : "Event Approvals & Department Dispatch"}
             </h2>
-            <p className="mt-1 text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
-              Review society event proposals, approve formal Notesheets to unlock physical signatures, dispatch official requirement emails to university departments, and archive verified softcopies.
+            <p className="mt-1 text-xs sm:text-sm text-zinc-500 max-w-2xl leading-relaxed">
+              {readOnlyPlanMode
+                ? "Monitor all society event proposals, dispatch official department requirement emails, manage the department directory, and inspect financial ledgers. Plan modifications and final approvals are reserved for Dean KSAC."
+                : "Review society event proposals, approve formal notesheets to unlock physical signatures, dispatch requirement emails to university departments, and archive verified softcopies."}
             </p>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveProposal(null);
-                setSubTab("proposals");
-              }}
-              className={`rounded-2xl px-4 py-2.5 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer ${
-                subTab === "proposals"
-                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <span>📋</span> Event Proposals ({proposals.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveProposal(null);
-                setSubTab("rough_requests");
-              }}
-              className={`rounded-2xl px-4 py-2.5 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer ${
-                subTab === "rough_requests"
-                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <span>⚡</span> Rough Requests ({roughRequests.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveProposal(null);
-                setSubTab("budget_table");
-              }}
-              className={`rounded-2xl px-4 py-2.5 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer ${
-                subTab === "budget_table"
-                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <span>💰</span> Budget Ledger ({budgets.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveProposal(null);
-                setSubTab("society_files");
-              }}
-              className={`rounded-2xl px-4 py-2.5 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer ${
-                subTab === "society_files"
-                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <span>📁</span> Society Files ({societyFiles.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveProposal(null);
-                setSubTab("directory");
-              }}
-              className={`rounded-2xl px-4 py-2.5 text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer ${
-                subTab === "directory"
-                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <span>🏛️</span> Department Directory ({departments.length})
-            </button>
-          </div>
+        {/* Minimalist Segmented Sub-Navigation */}
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-zinc-100 p-1 border border-zinc-200/70">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveProposal(null);
+              setSubTab("proposals");
+            }}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+              subTab === "proposals"
+                ? "bg-white text-zinc-900 shadow-xs"
+                : "text-zinc-600 hover:text-zinc-900"
+            }`}
+          >
+            <span>Event Proposals</span>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({proposals.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveProposal(null);
+              setSubTab("rough_requests");
+            }}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+              subTab === "rough_requests"
+                ? "bg-white text-zinc-900 shadow-xs"
+                : "text-zinc-600 hover:text-zinc-900"
+            }`}
+          >
+            <span>Rough Requests</span>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({roughRequests.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveProposal(null);
+              setSubTab("budget_table");
+            }}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+              subTab === "budget_table"
+                ? "bg-white text-zinc-900 shadow-xs"
+                : "text-zinc-600 hover:text-zinc-900"
+            }`}
+          >
+            <span>Budget Ledger</span>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({budgets.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveProposal(null);
+              setSubTab("society_files");
+            }}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+              subTab === "society_files"
+                ? "bg-white text-zinc-900 shadow-xs"
+                : "text-zinc-600 hover:text-zinc-900"
+            }`}
+          >
+            <span>Society Files</span>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({societyFiles.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveProposal(null);
+              setSubTab("directory");
+            }}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+              subTab === "directory"
+                ? "bg-white text-zinc-900 shadow-xs"
+                : "text-zinc-600 hover:text-zinc-900"
+            }`}
+          >
+            <span>Department Directory</span>
+            <span className="font-mono tabular-nums text-[11px] text-zinc-400">({departments.length})</span>
+          </button>
         </div>
       </div>
 
@@ -455,22 +490,22 @@ export default function DeanEventController() {
       {toast && (
         <div
           role="alert"
-          className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-xs font-bold shadow-xs transition-all ${
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-medium shadow-xs transition-all ${
             toast.type === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-rose-200 bg-rose-50 text-rose-900"
+              ? "border-emerald-200 bg-white text-zinc-900"
+              : "border-red-200 bg-white text-red-700"
           }`}
         >
           <div className="flex items-center gap-2">
-            <span>{toast.type === "success" ? "✓" : "⚠️"}</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${toast.type === "success" ? "bg-emerald-600" : "bg-red-600"}`} />
             <span>{toast.text}</span>
           </div>
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="ml-4 text-slate-400 hover:text-slate-700 font-bold"
+            className="ml-4 text-zinc-400 hover:text-zinc-700 font-medium cursor-pointer"
           >
-            ✕
+            Dismiss
           </button>
         </div>
       )}
@@ -483,101 +518,102 @@ export default function DeanEventController() {
             <button
               type="button"
               onClick={() => setStatusFilter("ALL")}
-              className={`rounded-2xl border p-4 text-left transition hover:shadow-md ${
+              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "ALL"
-                  ? "border-emerald-500 bg-emerald-50/50 shadow-xs"
-                  : "border-slate-200/80 bg-white shadow-xs"
+                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                   Total Proposals
                 </span>
-                <span className="text-base">📋</span>
               </div>
-              <div className="mt-1.5 text-2xl font-black text-slate-900">{proposals.length}</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">Across all student societies</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{proposals.length}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Across all societies</div>
             </button>
 
             <button
               type="button"
-              onClick={() => setStatusFilter("SUBMITTED")}
-              className={`rounded-2xl border p-4 text-left transition hover:shadow-md ${
-                statusFilter === "SUBMITTED"
-                  ? "border-amber-500 bg-amber-50/70 shadow-xs ring-1 ring-amber-400"
-                  : "border-amber-200/90 bg-amber-50/40 shadow-xs"
+              onClick={() => setStatusFilter("PENDING_REVIEW")}
+              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
+                statusFilter === "PENDING_REVIEW"
+                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                   Awaiting Review
                 </span>
-                <span className="rounded-full bg-amber-200/70 px-1.5 py-0.2 text-[10px] font-black text-amber-900">
-                  Action
-                </span>
+                {pendingDeanCount > 0 && (
+                  <span className="rounded-md bg-zinc-100 border border-zinc-200 px-1.5 py-0.5 text-[10px] font-medium text-zinc-700">
+                    {pendingDeanCount} Dean
+                  </span>
+                )}
               </div>
-              <div className="mt-1.5 text-2xl font-black text-amber-700">{pendingCount}</div>
-              <div className="text-[11px] text-amber-700/80 mt-0.5">Needs Dean approval</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{pendingCount}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">{pendingFicCount} at FIC &bull; {pendingDeanCount} at Dean</div>
             </button>
 
             <button
               type="button"
               onClick={() => setStatusFilter("APPROVED")}
-              className={`rounded-2xl border p-4 text-left transition hover:shadow-md ${
+              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "APPROVED"
-                  ? "border-emerald-500 bg-emerald-50/70 shadow-xs ring-1 ring-emerald-400"
-                  : "border-emerald-200/90 bg-emerald-50/30 shadow-xs"
+                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                   Approved &amp; Ready
                 </span>
-                <span className="text-base">✅</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-600" />
               </div>
-              <div className="mt-1.5 text-2xl font-black text-emerald-700">{approvedCount}</div>
-              <div className="text-[11px] text-emerald-700/80 mt-0.5">Notesheet print unlocked</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{approvedCount}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Print unlocked</div>
             </button>
 
             <button
               type="button"
               onClick={() => setStatusFilter("SIGNED_SOFTCOPY_SUBMITTED")}
-              className={`rounded-2xl border p-4 text-left transition hover:shadow-md ${
+              className={`rounded-2xl border p-4 text-left transition-colors cursor-pointer ${
                 statusFilter === "SIGNED_SOFTCOPY_SUBMITTED"
-                  ? "border-sky-500 bg-sky-50/70 shadow-xs ring-1 ring-sky-400"
-                  : "border-sky-200/90 bg-sky-50/30 shadow-xs"
+                  ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                  : "border-zinc-200/80 bg-white hover:border-zinc-300"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-sky-800">
-                  Softcopies Uploaded
+                <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Softcopies
                 </span>
-                <span className="text-base">📎</span>
               </div>
-              <div className="mt-1.5 text-2xl font-black text-sky-700">{softcopyCount + completedCount}</div>
-              <div className="text-[11px] text-sky-700/80 mt-0.5">{completedCount} fully archived</div>
+              <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-zinc-900">{softcopyCount + completedCount}</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5 font-mono tabular-nums">{completedCount} archived</div>
             </button>
           </div>
 
           {/* Filter Bar & Search Input */}
-          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-col gap-3 rounded-2xl border border-zinc-200/80 bg-white p-3.5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/70">
               {[
                 { id: "ALL", label: `All (${proposals.length})` },
-                { id: "SUBMITTED", label: `⏳ Pending (${pendingCount})` },
-                { id: "APPROVED", label: `✅ Approved (${approvedCount})` },
-                { id: "SIGNED_SOFTCOPY_SUBMITTED", label: `📎 Softcopy (${softcopyCount})` },
-                { id: "COMPLETED", label: `🏆 Completed (${completedCount})` },
-                { id: "REVISION_REQUESTED", label: `↩️ Revision (${revisionCount})` },
+                { id: "PENDING_DEAN", label: `Pending Dean (${pendingDeanCount})` },
+                { id: "PENDING_FIC", label: `At FIC (${pendingFicCount})` },
+                { id: "APPROVED", label: `Approved (${approvedCount})` },
+                { id: "SIGNED_SOFTCOPY_SUBMITTED", label: `Softcopy (${softcopyCount})` },
+                { id: "COMPLETED", label: `Completed (${completedCount})` },
+                { id: "REVISION", label: `Revision (${revisionCount})` },
               ].map((st) => (
                 <button
                   key={st.id}
                   type="button"
                   onClick={() => setStatusFilter(st.id)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                     statusFilter === st.id
-                      ? "bg-emerald-600 text-white shadow-xs"
-                      : "border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                      ? "bg-white text-zinc-900 shadow-xs"
+                      : "text-zinc-600 hover:text-zinc-900"
                   }`}
                 >
                   {st.label}
@@ -591,15 +627,15 @@ export default function DeanEventController() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search event, society, or student..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-2 text-xs font-bold text-slate-400 hover:text-slate-600"
+                  className="absolute right-2.5 top-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-700 cursor-pointer"
                 >
-                  ✕
+                  Clear
                 </button>
               )}
             </div>
@@ -611,138 +647,134 @@ export default function DeanEventController() {
               {[1, 2].map((n) => (
                 <div
                   key={n}
-                  className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+                  className="h-32 animate-pulse rounded-2xl border border-zinc-200/80 bg-white p-5"
                 />
               ))}
             </div>
           ) : filteredProposals.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center shadow-xs">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-2xl">
-                📂
-              </div>
-              <h3 className="text-base font-black text-slate-800">No proposals match your selection</h3>
-              <p className="mt-1 text-xs text-slate-500">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-12 text-center shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+              <h3 className="text-sm font-semibold text-zinc-900">No proposals match your selection</h3>
+              <p className="mt-1 text-xs text-zinc-500">
                 Try switching the status filter or clearing your search term.
               </p>
             </div>
           ) : (
-            <div className="grid gap-4">
+            <div className="grid gap-3.5">
               {filteredProposals.map((p) => {
                 const mails = p.departmentMails || [];
                 const sentCount = mails.filter((m: any) => m.status === "SENT").length;
-                const isPendingAction = p.status === "SUBMITTED";
+                const isPendingAction =
+                  p.status === "PENDING_DEAN" ||
+                  p.status === "SUBMITTED" ||
+                  (p.status === "PENDING_FIC" && p.approvalTrack === "EXPEDITED");
 
                 return (
                   <div
                     key={p._id}
-                    className={`rounded-2xl border bg-white p-5 shadow-xs transition hover:shadow-md ${
+                    className={`rounded-2xl border bg-white p-5 transition-colors hover:border-zinc-300 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] ${
                       isPendingAction
-                        ? "border-amber-300 ring-1 ring-amber-300/40"
-                        : "border-slate-200/90 hover:border-slate-300"
+                        ? "border-zinc-400"
+                        : "border-zinc-200/80"
                     }`}
                   >
-                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                      <div className="space-y-1.5 flex-1">
+                    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                      <div className="space-y-2 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getStatusBadge(
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${getStatusBadge(
                               p.status
                             )}`}
                           >
+                            <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot(p.status)}`} />
                             {getStatusLabel(p.status)}
                           </span>
-                          <span className="rounded-md bg-slate-900 px-2.5 py-0.5 text-xs font-black text-white">
+                          <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
                             {p.society}
                           </span>
-                          <span className="rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
                             {p.eventMode || "OFFLINE"}
                           </span>
-                          <span className="text-xs text-slate-500">
-                            📅 <strong className="text-slate-800">{p.dateDisplay || p.startDate}</strong> &bull; 📍 {p.venueCampus}
+                          {p.approvalTrack === "EXPEDITED" && (
+                            <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white">
+                              Expedited Executive Clearance
+                            </span>
+                          )}
+                          <span className="text-xs text-zinc-500">
+                            <span className="font-mono tabular-nums text-zinc-700 font-medium">{p.dateDisplay || p.startDate}</span> &bull; {p.venueCampus}
                           </span>
                         </div>
 
-                        <h3 className="text-lg font-black text-slate-900 tracking-tight">
+                        <h3 className="text-base sm:text-lg font-semibold text-zinc-900 tracking-tight">
                           {p.eventName}
                           {p.tagline && (
-                            <span className="ml-2 text-xs font-medium text-slate-500">
-                              — {p.tagline}
+                            <span className="ml-2 text-xs font-normal text-zinc-500">
+                              &mdash; {p.tagline}
                             </span>
                           )}
                         </h3>
 
-                        <p className="line-clamp-2 text-xs text-slate-600 leading-relaxed">
+                        <p className="line-clamp-2 text-xs text-zinc-500 leading-relaxed">
                           {p.background}
                         </p>
 
-                        <div className="text-xs text-slate-500 pt-0.5">
-                          Initiated by Student Lead: <strong className="text-slate-800">{p.studentName}</strong> ({p.position} &bull; {p.studentRollNo})
+                        <div className="text-xs text-zinc-500 pt-0.5">
+                          Lead: <span className="font-medium text-zinc-800">{p.studentName}</span> ({p.position} &bull; <span className="font-mono tabular-nums">{p.studentRollNo}</span>)
                         </div>
                       </div>
 
                       {/* Right Quick Summary Column */}
-                      <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3.5 text-right sm:min-w-[190px] shrink-0">
-                        <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5 text-right sm:min-w-[190px] shrink-0">
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                           Proposed Budget
                         </div>
-                        <div className="text-lg font-black text-emerald-700">
+                        <div className="text-lg font-semibold font-mono tabular-nums text-zinc-900 mt-0.5">
                           Rs. {formatIndianCurrency(p.budgetTotal || 0)}/-
                         </div>
-                        <div className="mt-1 text-[11px] font-bold text-slate-600">
-                          Dept Mails: <span className="text-emerald-700">{sentCount}</span>/{mails.length} Dispatched
+                        <div className="mt-1 text-[11px] text-zinc-500 font-mono tabular-nums">
+                          Mails: <span className="text-zinc-900 font-medium">{sentCount}</span>/{mails.length} sent
                         </div>
                       </div>
                     </div>
 
                     {p.deanNote && (
-                      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-                        <strong>Dean Remarks:</strong> {p.deanNote}
+                      <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-700">
+                        <span className="font-medium text-zinc-900">Dean Remarks:</span> {p.deanNote}
                       </div>
                     )}
 
                     {/* Action Hub */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        {isPendingAction ? (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenProposal(p, "overview")}
-                            className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition flex items-center gap-1.5"
-                          >
-                            <span>⚡</span> Review &amp; Take Action
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenProposal(p, "overview")}
-                            className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-slate-800 transition flex items-center gap-1.5"
-                          >
-                            <span>📋</span> Full Overview &amp; Review
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenProposal(p, "overview")}
+                          className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+                        >
+                          {isPendingAction ? "Review & Take Action" : "Overview & Review"}
+                        </button>
 
                         <button
                           type="button"
                           onClick={() => handleOpenProposal(p, "mails")}
-                          className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition flex items-center gap-1.5"
+                          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                         >
-                          <span>📧</span> Department Mails ({mails.length})
+                          Department Mails ({mails.length})
                         </button>
 
                         <button
                           type="button"
                           onClick={() => handleOpenProposal(p, "document")}
-                          className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition flex items-center gap-1.5"
+                          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                         >
-                          <span>📄</span> Notesheet (A4 Print)
+                          Notesheet (A4)
                         </button>
 
                         <button
                           type="button"
                           onClick={() => handleOpenProposal(p, "signatories")}
-                          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                         >
-                          ✍️ Signatories
+                          Signatories
                         </button>
                       </div>
 
@@ -750,16 +782,15 @@ export default function DeanEventController() {
                         <button
                           type="button"
                           onClick={() => handleOpenProposal(p, "softcopy")}
-                          className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition flex items-center gap-1.5 ${
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
                             p.signedSoftcopy.verifiedByDean
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                              : "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
+                              ? "border-emerald-200/80 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/70"
+                              : "border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100"
                           }`}
                         >
-                          <span>📎</span>
                           <span>Signed Softcopy</span>
-                          <span className="text-[10px] font-bold">
-                            {p.signedSoftcopy.verifiedByDean ? "(Verified ✓)" : "(Pending Verification)"}
+                          <span className="text-[11px]">
+                            {p.signedSoftcopy.verifiedByDean ? "(Verified)" : "(Pending)"}
                           </span>
                         </button>
                       )}
@@ -776,94 +807,95 @@ export default function DeanEventController() {
       {subTab === "proposals" && activeProposal && (
         <div className="space-y-5">
           {/* Top Bar Navigation */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setActiveProposal(null)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
               >
-                &larr; Back to Queue
+                &larr; Queue
               </button>
               <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base sm:text-lg font-black text-slate-900">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base sm:text-lg font-semibold tracking-tight text-zinc-900">
                     {activeProposal.eventName}
                   </h3>
-                  <span className="rounded-md bg-slate-900 px-2 py-0.5 text-xs font-bold text-white">
+                  <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-white">
                     {activeProposal.society}
                   </span>
-                  <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getStatusBadge(activeProposal.status)}`}>
+                  <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${getStatusBadge(activeProposal.status)}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot(activeProposal.status)}`} />
                     {getStatusLabel(activeProposal.status)}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Budget: <strong className="text-emerald-700">Rs. {formatIndianCurrency(activeProposal.budgetTotal || 0)}/-</strong> &bull; Date: <strong className="text-slate-700">{activeProposal.dateDisplay || activeProposal.startDate}</strong> &bull; Campus: <strong className="text-slate-700">{activeProposal.venueCampus}</strong>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Budget: <strong className="font-mono tabular-nums font-medium text-zinc-900">Rs. {formatIndianCurrency(activeProposal.budgetTotal || 0)}/-</strong> &bull; Date: <strong className="font-mono tabular-nums font-medium text-zinc-700">{activeProposal.dateDisplay || activeProposal.startDate}</strong> &bull; Campus: <strong className="font-medium text-zinc-700">{activeProposal.venueCampus}</strong>
                 </p>
               </div>
             </div>
 
             {/* Mode Tabs */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-zinc-100 p-1 border border-zinc-200/70">
               <button
                 type="button"
                 onClick={() => setDetailMode("overview")}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   detailMode === "overview"
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200"
+                    ? "bg-white text-zinc-900 shadow-xs"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
-                <span>📋</span> Overview &amp; Review
+                Overview
               </button>
 
               <button
                 type="button"
                 onClick={() => setDetailMode("document")}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   detailMode === "document"
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200"
+                    ? "bg-white text-zinc-900 shadow-xs"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
-                <span>📄</span> Notesheet (A4 Print)
+                Notesheet (A4)
               </button>
 
               <button
                 type="button"
                 onClick={() => setDetailMode("mails")}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   detailMode === "mails"
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200"
+                    ? "bg-white text-zinc-900 shadow-xs"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
-                <span>📧</span> Dept Mails ({(activeProposal.departmentMails || []).length})
+                Dept Mails ({(activeProposal.departmentMails || []).length})
               </button>
 
               <button
                 type="button"
                 onClick={() => setDetailMode("signatories")}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                   detailMode === "signatories"
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200"
+                    ? "bg-white text-zinc-900 shadow-xs"
+                    : "text-zinc-600 hover:text-zinc-900"
                 }`}
               >
-                <span>✍️</span> Signatories
+                Signatories
               </button>
 
               {activeProposal.signedSoftcopy?.dataUrl && (
                 <button
                   type="button"
                   onClick={() => setDetailMode("softcopy")}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition flex items-center gap-1.5 ${
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                     detailMode === "softcopy"
-                      ? "bg-sky-600 text-white shadow-xs"
-                      : "bg-sky-50 text-sky-800 hover:bg-sky-100 border border-sky-200"
+                      ? "bg-white text-zinc-900 shadow-xs"
+                      : "text-zinc-600 hover:text-zinc-900"
                   }`}
                 >
-                  <span>📎</span> Signed Softcopy
+                  Signed Softcopy
                 </button>
               )}
             </div>
@@ -873,60 +905,104 @@ export default function DeanEventController() {
           {detailMode === "overview" && (
             <div className="space-y-5">
               {/* Dean Decision & Action Hub */}
-              <div className="rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50/70 via-teal-50/40 to-white p-5 shadow-xs">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm">⚖️</span>
-                      <h4 className="text-sm font-black uppercase tracking-wider text-slate-900">
-                        Dean KSAC Decision &amp; Action Hub
-                      </h4>
-                      <span className={`rounded-full border px-2 py-0.2 text-[10px] font-bold ${getStatusBadge(activeProposal.status)}`}>
-                        {getStatusLabel(activeProposal.status)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Enter official approval remarks or revision feedback for society leadership.
-                    </p>
-                    <div className="mt-2.5">
-                      <input
-                        type="text"
-                        value={deanNoteInput}
-                        onChange={(e) => setDeanNoteInput(e.target.value)}
-                        placeholder="Add remarks for President/VP (e.g. Approved with standard university campus guidelines)..."
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
-                      />
-                    </div>
+              <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-3">
+                {activeProposal.ficApproval?.ficName && (
+                  <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3.5 py-2 text-xs text-zinc-700">
+                    <span className="font-medium text-zinc-900">
+                      FIC Endorsement ({activeProposal.ficApproval.ficName}):
+                    </span>{" "}
+                    {activeProposal.ficApproval.remarks || activeProposal.ficApproval.status}
                   </div>
+                )}
 
-                  <div className="flex flex-wrap items-center gap-2 lg:self-end">
-                    <button
-                      type="button"
-                      disabled={processingAction}
-                      onClick={() => handleProposalAction("APPROVE")}
-                      className="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 hover:bg-emerald-700 disabled:opacity-50 transition active:scale-95 flex items-center gap-1.5"
-                    >
-                      <span>✅</span> Approve &amp; Unlock Print
-                    </button>
-                    <button
-                      type="button"
-                      disabled={processingAction}
-                      onClick={() => handleProposalAction("REQUEST_REVISION")}
-                      className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50 transition flex items-center gap-1.5"
-                    >
-                      <span>↩️</span> Request Revision
-                    </button>
-                    <button
-                      type="button"
-                      disabled={processingAction}
-                      onClick={() => handleProposalAction("REGENERATE_MAILS")}
-                      className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition flex items-center gap-1.5"
-                      title="Sync department email templates from directory"
-                    >
-                      <span>🔄</span> Sync Dept Mails
-                    </button>
+                {activeProposal.approvalTrack === "EXPEDITED" && (
+                  <div className="rounded-xl bg-zinc-900 text-white px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">
+                      Expedited Executive Clearance Track — Eligible for rapid Dean approval prior to FIC sign-off.
+                    </span>
+                    {activeProposal.expeditedReason && (
+                      <span className="text-zinc-300 text-[11px]">Reason: {activeProposal.expeditedReason}</span>
+                    )}
                   </div>
-                </div>
+                )}
+
+                {readOnlyPlanMode ? (
+                  <div className="text-xs text-zinc-600">
+                    <strong className="text-zinc-900 font-medium">KSAC Admin Inspection Mode:</strong> You can inspect plan updates, view the A4 notesheet, and dispatch department emails. Final plan approval and plan modifications are reserved for Dean KSAC.
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-medium uppercase tracking-wider text-zinc-500">
+                          Dean KSAC Decision &amp; Action Hub
+                        </h4>
+                        <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px] font-medium ${getStatusBadge(activeProposal.status)}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${getStatusDot(activeProposal.status)}`} />
+                          {getStatusLabel(activeProposal.status)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        {activeProposal.status === "PENDING_FIC" && activeProposal.approvalTrack !== "EXPEDITED"
+                          ? "Standard Review Track: Awaiting Faculty In-Charge endorsement before Dean KSAC final approval."
+                          : "Enter official approval remarks, edit the plan directly, or grant Dean sanction."}
+                      </p>
+                      <div className="mt-2.5">
+                        <input
+                          type="text"
+                          value={deanNoteInput}
+                          onChange={(e) => setDeanNoteInput(e.target.value)}
+                          placeholder="Add remarks for President/VP & FIC..."
+                          className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 px-3.5 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 lg:self-end">
+                      {onEditProposal && (
+                        <button
+                          type="button"
+                          onClick={() => onEditProposal(activeProposal)}
+                          className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-50 transition-colors cursor-pointer"
+                        >
+                          Edit Full Plan
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={processingAction}
+                        onClick={() => handleProposalAction("REGENERATE_MAILS")}
+                        className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+                        title="Sync department email templates from directory"
+                      >
+                        Sync Dept Mails
+                      </button>
+                      <button
+                        type="button"
+                        disabled={processingAction}
+                        onClick={() => handleProposalAction("REQUEST_REVISION")}
+                        className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        Request Revision
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          processingAction ||
+                          (activeProposal.status === "PENDING_FIC" && activeProposal.approvalTrack !== "EXPEDITED")
+                        }
+                        onClick={() => handleProposalAction("APPROVE")}
+                        className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      >
+                        {activeProposal.status === "PENDING_FIC" && activeProposal.approvalTrack === "EXPEDITED"
+                          ? "Grant Expedited Executive Approval"
+                          : activeProposal.status === "PENDING_FIC"
+                          ? "Awaiting FIC Approval"
+                          : "Approve & Unlock Print"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Event Executive Briefing Grid */}
@@ -934,35 +1010,35 @@ export default function DeanEventController() {
                 {/* Left 8 Columns: Narrative, Schedule, Requirements */}
                 <div className="space-y-5 lg:col-span-8">
                   {/* Event Overview Card */}
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-3">
+                    <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
-                          Section 1: Executive Overview
+                        <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                          Section 1 &bull; Executive Overview
                         </span>
-                        <h4 className="text-base font-black text-slate-900 mt-0.5">
+                        <h4 className="text-base font-semibold tracking-tight text-zinc-900 mt-0.5">
                           {activeProposal.eventName}
                         </h4>
                       </div>
-                      <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700">
-                        OC Size: {activeProposal.ocHeadcount || 30} Members
+                      <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2.5 py-1 text-xs font-mono tabular-nums font-medium text-zinc-700">
+                        OC Size: {activeProposal.ocHeadcount || 30}
                       </span>
                     </div>
 
                     <div>
-                      <h5 className="text-xs font-bold text-slate-700">Event Narrative &amp; Background</h5>
-                      <p className="mt-1 text-xs text-slate-600 leading-relaxed whitespace-pre-wrap bg-slate-50/70 rounded-xl p-3 border border-slate-100">
+                      <h5 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Event Narrative &amp; Background</h5>
+                      <p className="mt-1.5 text-xs text-zinc-600 leading-relaxed whitespace-pre-wrap bg-zinc-50/70 rounded-xl p-3.5 border border-zinc-200/60">
                         {activeProposal.background || "No background narrative provided."}
                       </p>
                     </div>
 
                     {Array.isArray(activeProposal.objectives) && activeProposal.objectives.length > 0 && (
                       <div>
-                        <h5 className="text-xs font-bold text-slate-700">Core Objectives</h5>
+                        <h5 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Core Objectives</h5>
                         <ul className="mt-1.5 space-y-1">
                           {activeProposal.objectives.map((obj: string, i: number) => (
-                            <li key={i} className="flex items-start gap-2 text-xs text-slate-600">
-                              <span className="text-emerald-600 font-bold mt-0.5">✓</span>
+                            <li key={i} className="flex items-start gap-2 text-xs text-zinc-600">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 mt-1.5 shrink-0" />
                               <span>{obj}</span>
                             </li>
                           ))}
@@ -973,26 +1049,26 @@ export default function DeanEventController() {
 
                   {/* Schedule & Format Card */}
                   {Array.isArray(activeProposal.subEvents) && activeProposal.subEvents.length > 0 && (
-                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-                      <div className="border-b border-slate-100 pb-2.5">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
-                          Section 2: Event Format &amp; Schedule
+                    <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-3">
+                      <div className="border-b border-zinc-100 pb-2.5">
+                        <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                          Section 2 &bull; Event Format &amp; Schedule
                         </span>
-                        <h4 className="text-sm font-black text-slate-900 mt-0.5">
-                          Planned Rounds &amp; Sub-Events ({activeProposal.subEvents.length})
+                        <h4 className="text-sm font-semibold tracking-tight text-zinc-900 mt-0.5">
+                          Planned Rounds &amp; Sub-Events (<span className="font-mono tabular-nums">{activeProposal.subEvents.length}</span>)
                         </h4>
                       </div>
                       <div className="space-y-2">
                         {activeProposal.subEvents.map((se: any, i: number) => (
-                          <div key={i} className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
-                            <div className="flex flex-wrap items-center justify-between gap-1">
-                              <span className="text-xs font-bold text-slate-900">{se.name}</span>
-                              <span className="rounded bg-emerald-100/70 text-emerald-800 px-2 py-0.5 text-[10px] font-bold">
+                          <div key={i} className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-zinc-900">{se.name}</span>
+                              <span className="rounded-md bg-zinc-100 border border-zinc-200/80 text-zinc-700 px-2 py-0.5 text-[11px] font-mono tabular-nums font-medium">
                                 {se.dayLabel || `Day ${i + 1}`} &bull; {se.timings}
                               </span>
                             </div>
                             {se.description && (
-                              <p className="mt-1 text-xs text-slate-600">{se.description}</p>
+                              <p className="mt-1 text-xs text-zinc-500">{se.description}</p>
                             )}
                           </div>
                         ))}
@@ -1001,20 +1077,20 @@ export default function DeanEventController() {
                   )}
 
                   {/* Resource Demands Matrix */}
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-                    <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between">
+                  <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-4">
+                    <div className="border-b border-zinc-100 pb-2.5 flex items-center justify-between">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
-                          Section 3: Departmental Resource Demands
+                        <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                          Section 3 &bull; Departmental Resource Demands
                         </span>
-                        <h4 className="text-sm font-black text-slate-900 mt-0.5">
+                        <h4 className="text-sm font-semibold tracking-tight text-zinc-900 mt-0.5">
                           Extracted University Department Requirements
                         </h4>
                       </div>
                       <button
                         type="button"
                         onClick={() => setDetailMode("mails")}
-                        className="text-xs font-bold text-emerald-700 hover:text-emerald-800 underline"
+                        className="text-xs font-medium text-zinc-900 hover:underline cursor-pointer"
                       >
                         Open Dept Mailer &rarr;
                       </button>
@@ -1022,98 +1098,98 @@ export default function DeanEventController() {
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       {/* Venue Requirements */}
-                      <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+                      <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3.5">
                         <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
-                            <span>🏛️</span> Estate &amp; Venues
+                          <span className="text-xs font-medium text-zinc-900">
+                            Estate &amp; Venues
                           </span>
-                          <span className="text-[10px] font-bold text-slate-500">
+                          <span className="text-[11px] font-mono tabular-nums text-zinc-500">
                             {(activeProposal.venueRequirements || []).length} items
                           </span>
                         </div>
                         {(activeProposal.venueRequirements || []).length > 0 ? (
                           <div className="space-y-1">
                             {activeProposal.venueRequirements.slice(0, 3).map((v: any, i: number) => (
-                              <div key={i} className="text-[11px] text-slate-600 flex justify-between">
+                              <div key={i} className="text-[11px] text-zinc-600 flex justify-between">
                                 <span>{v.venueType} ({v.campus})</span>
-                                <span className="font-semibold text-slate-700">{v.timings}</span>
+                                <span className="font-mono tabular-nums font-medium text-zinc-700">{v.timings}</span>
                               </div>
                             ))}
                           </div>
                         ) : (
-                          <div className="text-[11px] text-slate-400">No specific venue rows requested.</div>
+                          <div className="text-[11px] text-zinc-400">No specific venue rows requested.</div>
                         )}
                       </div>
 
                       {/* Technical Requirements */}
-                      <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+                      <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3.5">
                         <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
-                            <span>🔊</span> Technical &amp; AV
+                          <span className="text-xs font-medium text-zinc-900">
+                            Technical &amp; AV
                           </span>
-                          <span className="text-[10px] font-bold text-slate-500">
+                          <span className="text-[11px] font-mono tabular-nums text-zinc-500">
                             {(activeProposal.technicalRequirements || []).length} items
                           </span>
                         </div>
                         {(activeProposal.technicalRequirements || []).length > 0 ? (
                           <div className="space-y-1">
                             {activeProposal.technicalRequirements.slice(0, 3).map((t: any, i: number) => (
-                              <div key={i} className="text-[11px] text-slate-600 flex justify-between">
+                              <div key={i} className="text-[11px] text-zinc-600 flex justify-between">
                                 <span>{t.item}</span>
-                                <span className="font-semibold text-slate-700">Qty: {t.quantity}</span>
+                                <span className="font-mono tabular-nums font-medium text-zinc-700">Qty: {t.quantity}</span>
                               </div>
                             ))}
                           </div>
                         ) : (
-                          <div className="text-[11px] text-slate-400">No technical equipment requested.</div>
+                          <div className="text-[11px] text-zinc-400">No technical equipment requested.</div>
                         )}
                       </div>
 
                       {/* Food Requirements */}
-                      <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+                      <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3.5">
                         <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
-                            <span>🍱</span> Hospitality &amp; Catering
+                          <span className="text-xs font-medium text-zinc-900">
+                            Hospitality &amp; Catering
                           </span>
-                          <span className="text-[10px] font-bold text-slate-500">
+                          <span className="text-[11px] font-mono tabular-nums text-zinc-500">
                             {(activeProposal.foodRequirements || []).length} items
                           </span>
                         </div>
                         {(activeProposal.foodRequirements || []).length > 0 ? (
                           <div className="space-y-1">
                             {activeProposal.foodRequirements.slice(0, 3).map((f: any, i: number) => (
-                              <div key={i} className="text-[11px] text-slate-600 flex justify-between">
+                              <div key={i} className="text-[11px] text-zinc-600 flex justify-between">
                                 <span>{f.item}</span>
-                                <span className="font-semibold text-slate-700">Qty: {f.quantity}</span>
+                                <span className="font-mono tabular-nums font-medium text-zinc-700">Qty: {f.quantity}</span>
                               </div>
                             ))}
                           </div>
                         ) : (
-                          <div className="text-[11px] text-slate-400">No catering/food rows requested.</div>
+                          <div className="text-[11px] text-zinc-400">No catering/food rows requested.</div>
                         )}
                       </div>
 
                       {/* Marketing Requirements */}
-                      <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+                      <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3.5">
                         <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
-                            <span>📢</span> Publicity &amp; PR
+                          <span className="text-xs font-medium text-zinc-900">
+                            Publicity &amp; PR
                           </span>
-                          <span className="text-[10px] font-bold text-slate-500">
+                          <span className="text-[11px] font-mono tabular-nums text-zinc-500">
                             {(activeProposal.marketingRequirements || []).length} items
                           </span>
                         </div>
                         {(activeProposal.marketingRequirements || []).length > 0 ? (
                           <div className="space-y-1">
                             {activeProposal.marketingRequirements.slice(0, 3).map((m: any, i: number) => (
-                              <div key={i} className="text-[11px] text-slate-600 flex justify-between">
+                              <div key={i} className="text-[11px] text-zinc-600 flex justify-between">
                                 <span>{m.item}</span>
-                                <span className="font-semibold text-slate-700">{m.campus}</span>
+                                <span className="font-medium text-zinc-700">{m.campus}</span>
                               </div>
                             ))}
                           </div>
                         ) : (
-                          <div className="text-[11px] text-slate-400">No marketing desks/standees requested.</div>
+                          <div className="text-[11px] text-zinc-400">No marketing desks/standees requested.</div>
                         )}
                       </div>
                     </div>
@@ -1123,22 +1199,22 @@ export default function DeanEventController() {
                 {/* Right 4 Columns: Budget Breakdown & Signatories */}
                 <div className="space-y-5 lg:col-span-4">
                   {/* Budget Card */}
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-                    <div className="border-b border-slate-100 pb-2.5">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
-                        Section 4: Financial Summary
+                  <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-3">
+                    <div className="border-b border-zinc-100 pb-2.5">
+                      <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                        Section 4 &bull; Financial Summary
                       </span>
-                      <h4 className="text-sm font-black text-slate-900 mt-0.5">Budget Breakdown</h4>
+                      <h4 className="text-sm font-semibold tracking-tight text-zinc-900 mt-0.5">Budget Breakdown</h4>
                     </div>
 
-                    <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 text-center">
-                      <div className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5 text-center">
+                      <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                         Total Proposed Expenditure
                       </div>
-                      <div className="text-xl font-black text-emerald-700 mt-0.5">
+                      <div className="text-xl font-semibold font-mono tabular-nums text-zinc-900 mt-0.5">
                         Rs. {formatIndianCurrency(activeProposal.budgetTotal || 0)}/-
                       </div>
-                      <div className="text-[10px] text-slate-500 mt-1 italic leading-tight">
+                      <div className="text-[11px] text-zinc-500 mt-1 leading-tight">
                         {activeProposal.budgetInWords || numberToIndianRupeeWords(activeProposal.budgetTotal || 0)}
                       </div>
                     </div>
@@ -1146,9 +1222,9 @@ export default function DeanEventController() {
                     {Array.isArray(activeProposal.budgetItems) && activeProposal.budgetItems.length > 0 && (
                       <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                         {activeProposal.budgetItems.map((b: any, i: number) => (
-                          <div key={i} className="flex items-center justify-between text-xs py-1 border-b border-slate-100 last:border-0">
-                            <span className="text-slate-700 truncate max-w-[140px]">{b.particulars}</span>
-                            <span className="font-bold text-slate-900">
+                          <div key={i} className="flex items-center justify-between text-xs py-1.5 border-b border-zinc-100 last:border-0">
+                            <span className="text-zinc-600 truncate max-w-[150px]">{b.particulars}</span>
+                            <span className="font-mono tabular-nums font-medium text-zinc-900">
                               Rs. {formatIndianCurrency(b.totalCost || 0)}
                             </span>
                           </div>
@@ -1158,18 +1234,18 @@ export default function DeanEventController() {
                   </div>
 
                   {/* Signatories Summary Card */}
-                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] space-y-3">
+                    <div className="flex items-center justify-between border-b border-zinc-100 pb-2.5">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
-                          Section 5: Signatories
+                        <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                          Section 5 &bull; Signatories
                         </span>
-                        <h4 className="text-sm font-black text-slate-900 mt-0.5">Configured Signatories</h4>
+                        <h4 className="text-sm font-semibold tracking-tight text-zinc-900 mt-0.5">Configured Signatories</h4>
                       </div>
                       <button
                         type="button"
                         onClick={() => setDetailMode("signatories")}
-                        className="text-xs font-bold text-emerald-700 hover:text-emerald-800 underline"
+                        className="text-xs font-medium text-zinc-900 hover:underline cursor-pointer"
                       >
                         Edit &rarr;
                       </button>
@@ -1177,11 +1253,11 @@ export default function DeanEventController() {
 
                     <div className="space-y-1.5">
                       {(activeProposal.signatories || []).map((s: any, i: number) => (
-                        <div key={i} className="rounded-lg bg-slate-50 p-2 text-xs border border-slate-100">
-                          <div className="font-bold text-slate-900">{s.roleTitle || s.designation}</div>
-                          {s.name && <div className="text-[11px] text-slate-500">{s.name}</div>}
-                          <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
-                            Placement: {s.location || "FOOTER"}
+                        <div key={i} className="rounded-lg bg-zinc-50 p-2.5 text-xs border border-zinc-200/60">
+                          <div className="font-medium text-zinc-900">{s.roleTitle || s.designation}</div>
+                          {s.name && <div className="text-[11px] text-zinc-500">{s.name}</div>}
+                          <div className="text-[11px] text-zinc-500 mt-0.5">
+                            Placement: <span className="font-medium text-zinc-700">{s.location || "FOOTER"}</span>
                           </div>
                         </div>
                       ))}
@@ -1193,16 +1269,16 @@ export default function DeanEventController() {
                     <button
                       type="button"
                       onClick={() => setDetailMode("document")}
-                      className="w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-slate-800 transition flex items-center justify-center gap-2"
+                      className="w-full rounded-xl bg-zinc-900 py-2.5 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
                     >
-                      <span>📄</span> View &amp; Print Notesheet (A4)
+                      View &amp; Print Notesheet (A4)
                     </button>
                     <button
                       type="button"
                       onClick={() => setDetailMode("mails")}
-                      className="w-full rounded-xl border border-emerald-200 bg-emerald-50 py-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition flex items-center justify-center gap-2"
+                      className="w-full rounded-xl border border-zinc-200 bg-white py-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                     >
-                      <span>📧</span> Review Department Emails
+                      Review Department Emails
                     </button>
                   </div>
                 </div>
@@ -1221,16 +1297,16 @@ export default function DeanEventController() {
               {/* Left Sidebar: Extracted Departments */}
               <div className="space-y-3 lg:col-span-4">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                  <h4 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                     Extracted Department Mails
                   </h4>
                   <button
                     type="button"
                     disabled={sendingMail}
-                    onClick={() => handleSendDepartmentMail(true)}
-                    className="rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50 transition"
+                    onClick={() => handleSendDepartmentMail(!readOnlyPlanMode)}
+                    className="rounded-lg bg-zinc-900 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
                   >
-                    🚀 Send All Dept Mails
+                    Send All Dept Mails
                   </button>
                 </div>
 
@@ -1239,30 +1315,30 @@ export default function DeanEventController() {
                     key={m.categoryKey}
                     type="button"
                     onClick={() => setSelectedMailIdx(idx)}
-                    className={`w-full rounded-2xl border p-3.5 text-left transition ${
+                    className={`w-full rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
                       selectedMailIdx === idx
-                        ? "border-emerald-500 bg-emerald-50/70 shadow-xs ring-1 ring-emerald-500"
-                        : "border-slate-200 bg-white hover:bg-slate-50 shadow-xs"
+                        ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                        : "border-zinc-200/80 bg-white hover:border-zinc-300"
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="rounded bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-black uppercase text-slate-800">
+                      <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-zinc-700">
                         {m.categoryKey}
                       </span>
                       <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px] font-medium ${
                           m.status === "SENT"
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            ? "border-emerald-200/80 bg-emerald-50 text-emerald-800"
                             : m.status === "FAILED"
-                            ? "border-rose-200 bg-rose-50 text-rose-800"
-                            : "border-amber-200 bg-amber-50 text-amber-800"
+                            ? "border-red-200/80 bg-red-50 text-red-700"
+                            : "border-zinc-200/80 bg-zinc-100 text-zinc-700"
                         }`}
                       >
                         {m.status}
                       </span>
                     </div>
-                    <div className="mt-1.5 text-xs font-bold text-slate-900">{m.departmentName}</div>
-                    <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                    <div className="mt-2 text-xs font-semibold text-zinc-900">{m.departmentName}</div>
+                    <div className="mt-0.5 truncate text-[11px] text-zinc-500">
                       To: {m.recipientEmail}
                     </div>
                   </button>
@@ -1270,15 +1346,15 @@ export default function DeanEventController() {
               </div>
 
               {/* Right Pane: Mail Editor & HTML Table Preview */}
-              <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-8">
+              <div className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] lg:col-span-8">
                 {activeProposal.departmentMails?.[selectedMailIdx] ? (
                   <>
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3">
                       <div>
-                        <h4 className="text-sm font-black text-slate-900">
+                        <h4 className="text-sm font-semibold tracking-tight text-zinc-900">
                           {activeProposal.departmentMails[selectedMailIdx].departmentName}
                         </h4>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-zinc-500 mt-0.5">
                           Review recipient details, customized requirements, and send official notification.
                         </p>
                       </div>
@@ -1286,67 +1362,67 @@ export default function DeanEventController() {
                         type="button"
                         disabled={sendingMail}
                         onClick={() => handleSendDepartmentMail(false)}
-                        className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50 transition"
+                        className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         {sendingMail
                           ? "Sending..."
-                          : `📨 Send Mail to ${activeProposal.departmentMails[selectedMailIdx].categoryKey} Dept`}
+                          : `Send Mail to ${activeProposal.departmentMails[selectedMailIdx].categoryKey} Dept`}
                       </button>
                     </div>
 
                     {/* Collapsible Institutional Authority & Sender Identity Card */}
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+                    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3.5">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-800 text-xs">🏛️</span>
-                          <span className="text-xs font-bold text-emerald-900">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                          <span className="text-xs font-medium text-zinc-900">
                             Dispatched via Office of the Dean, KSAC Authority
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setShowSenderConfig(!showSenderConfig)}
-                          className="text-[11px] font-semibold text-emerald-800 underline hover:text-emerald-900"
+                          className="text-xs font-medium text-zinc-600 hover:text-zinc-900 underline cursor-pointer"
                         >
-                          {showSenderConfig ? "Hide Sender Config ▲" : "Configure Authority & Reply-To ▼"}
+                          {showSenderConfig ? "Hide Config" : "Configure Authority & Reply-To"}
                         </button>
                       </div>
 
                       {showSenderConfig && (
-                        <div className="mt-3 grid gap-3 sm:grid-cols-3 pt-3 border-t border-emerald-200/60">
+                        <div className="mt-3 grid gap-3 sm:grid-cols-3 pt-3 border-t border-zinc-200/80">
                           <div>
-                            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                               Sender Display Name
                             </label>
                             <input
                               type="text"
                               value={senderDisplayName}
                               onChange={(e) => setSenderDisplayName(e.target.value)}
-                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+                              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                               placeholder="Office of the Dean, KSAC"
                             />
                           </div>
                           <div>
-                            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                               Official Sender Email
                             </label>
                             <select
                               value={senderOfficialEmail}
                               onChange={(e) => setSenderOfficialEmail(e.target.value)}
-                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+                              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                             >
                               <option value="ksac.office@kiit.ac.in">ksac.office@kiit.ac.in (Central KSAC)</option>
                               <option value="deanksac@kiit.ac.in">deanksac@kiit.ac.in (Dean KSAC Authority)</option>
                             </select>
                           </div>
                           <div>
-                            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                               Dean Reply-To Address
                             </label>
                             <select
                               value={replyToEmail}
                               onChange={(e) => setReplyToEmail(e.target.value)}
-                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+                              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                             >
                               <option value="deanksac@kiit.ac.in">deanksac@kiit.ac.in (Dean KSAC Inbox)</option>
                               <option value="ksac.office@kiit.ac.in">ksac.office@kiit.ac.in (KSAC Office Inbox)</option>
@@ -1359,10 +1435,10 @@ export default function DeanEventController() {
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
                         <div className="mb-1 flex items-center justify-between">
-                          <label className="text-xs font-bold text-slate-700">
+                          <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                             To (Department Email)
                           </label>
-                          <span className="text-[10px] font-semibold text-emerald-700">
+                          <span className="text-[10px] font-medium text-zinc-400">
                             Prefilled
                           </span>
                         </div>
@@ -1384,10 +1460,10 @@ export default function DeanEventController() {
                                 }
                               }
                             }}
-                            className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                            className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                           >
                             <option value={activeProposal.departmentMails[selectedMailIdx].recipientEmail}>
-                              ⭐ Suggested: {activeProposal.departmentMails[selectedMailIdx].departmentName} ({activeProposal.departmentMails[selectedMailIdx].recipientEmail})
+                              Suggested: {activeProposal.departmentMails[selectedMailIdx].departmentName} ({activeProposal.departmentMails[selectedMailIdx].recipientEmail})
                             </option>
                             {departments.length > 0 && (
                               <optgroup label="University Department Directory">
@@ -1416,42 +1492,42 @@ export default function DeanEventController() {
                             value={editRecipient}
                             onChange={(e) => setEditRecipient(e.target.value)}
                             placeholder="Recipient email address..."
-                            className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                            className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                           />
                         </div>
                       </div>
 
                       <div>
-                        <label className="mb-1 block text-xs font-bold text-slate-700">CC Emails (comma-separated)</label>
+                        <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">CC Emails (comma-separated)</label>
                         <input
                           type="text"
                           value={editCc}
                           onChange={(e) => setEditCc(e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                          className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                           placeholder="ksac.office@kiit.ac.in, hod@kiit.ac.in"
                         />
-                        <p className="mt-1 text-[10px] text-slate-500">
+                        <p className="mt-1 text-[11px] text-zinc-400">
                           Replies route directly to Dean KSAC ({replyToEmail}).
                         </p>
                       </div>
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-slate-700">Email Subject</label>
+                      <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">Email Subject</label>
                       <input
                         type="text"
                         value={editSubject}
                         onChange={(e) => setEditSubject(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                        className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                      <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                         Formatted Requirement Table Preview (Delivered to Department)
                       </label>
                       <div
-                        className="max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-slate-900 shadow-inner"
+                        className="max-h-80 overflow-y-auto rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-4 text-zinc-900"
                         dangerouslySetInnerHTML={{
                           __html: activeProposal.departmentMails[selectedMailIdx].bodyHtml,
                         }}
@@ -1459,19 +1535,19 @@ export default function DeanEventController() {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-slate-700">
+                      <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                         Editable Plain-Text Body
                       </label>
                       <textarea
                         rows={6}
                         value={editBodyText}
                         onChange={(e) => setEditBodyText(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white p-3 font-mono text-xs text-slate-800 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                        className="w-full rounded-xl border border-zinc-200 bg-zinc-50/50 focus:bg-white p-3 font-mono text-xs text-zinc-800 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none"
                       />
                     </div>
                   </>
                 ) : (
-                  <div className="p-8 text-center text-xs text-slate-500">
+                  <div className="p-8 text-center text-xs text-zinc-500">
                     No department requirement rows found in this proposal.
                   </div>
                 )}
@@ -1481,16 +1557,17 @@ export default function DeanEventController() {
 
           {/* ==================== DETAIL MODE 4: SIGNATORIES CUSTOMIZATION ==================== */}
           {detailMode === "signatories" && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 space-y-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
                 <div>
-                  <h4 className="text-sm font-black text-slate-900">
+                  <h4 className="text-sm font-semibold tracking-tight text-zinc-900">
                     Customize Signatory Blocks on Formal Printout
                   </h4>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Add or remove signatory placeholders for Page 1 (Notesheet) and the Proposal Footer.
                   </p>
                 </div>
+                {!readOnlyPlanMode && (
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -1505,7 +1582,7 @@ export default function DeanEventController() {
                         },
                       ])
                     }
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-slate-100 transition"
+                    className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                   >
                     + Add Signatory
                   </button>
@@ -1513,11 +1590,12 @@ export default function DeanEventController() {
                     type="button"
                     disabled={processingAction}
                     onClick={() => handleProposalAction("APPROVE", editSignatories)}
-                    className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs transition"
+                    className="rounded-lg bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
                   >
-                    💾 Save Signatories
+                    Save Signatories
                   </button>
                 </div>
+                )}
               </div>
 
               {editSignatories.map((sig, idx) => (
@@ -1531,7 +1609,7 @@ export default function DeanEventController() {
                       setEditSignatories(next);
                     }}
                     placeholder="Optional Name"
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-emerald-500"
+                    className="rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none"
                   />
                   <input
                     type="text"
@@ -1546,7 +1624,7 @@ export default function DeanEventController() {
                       setEditSignatories(next);
                     }}
                     placeholder="Designation"
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-emerald-500 sm:col-span-2"
+                    className="rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none sm:col-span-2"
                   />
                   <div className="flex items-center gap-2">
                     <select
@@ -1557,7 +1635,7 @@ export default function DeanEventController() {
                         next[idx] = { ...next[idx], location: e.target.value };
                         setEditSignatories(next);
                       }}
-                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-900 focus:bg-white focus:border-emerald-500"
+                      className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 py-2 text-xs text-zinc-900 focus:bg-white focus:border-zinc-900 focus:outline-none"
                     >
                       <option value="FOOTER">Proposal Footer</option>
                       <option value="NOTESHEET">Page 1 Notesheet</option>
@@ -1568,9 +1646,10 @@ export default function DeanEventController() {
                       onClick={() =>
                         setEditSignatories(editSignatories.filter((_, i) => i !== idx))
                       }
-                      className="text-xs font-bold text-rose-500 hover:text-rose-700 transition"
+                      className="px-2 py-1 text-xs font-medium text-red-600 hover:text-red-700 transition-colors cursor-pointer"
+                      title="Remove signatory"
                     >
-                      ✕
+                      Remove
                     </button>
                   </div>
                 </div>
@@ -1580,13 +1659,13 @@ export default function DeanEventController() {
 
           {/* ==================== DETAIL MODE 5: SIGNED SOFTCOPY ARCHIVE ==================== */}
           {detailMode === "softcopy" && activeProposal.signedSoftcopy?.dataUrl && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xs">
+            <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 space-y-4 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h4 className="text-sm font-black text-slate-900">
+                  <h4 className="text-sm font-semibold tracking-tight text-zinc-900">
                     Uploaded Signed Hardcopy Scan: {activeProposal.signedSoftcopy.fileName}
                   </h4>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     Uploaded by {activeProposal.signedSoftcopy.uploadedByName || activeProposal.studentName}
                   </p>
                 </div>
@@ -1594,18 +1673,18 @@ export default function DeanEventController() {
                   <a
                     href={activeProposal.signedSoftcopy.dataUrl}
                     download={activeProposal.signedSoftcopy.fileName || "Signed_Approval.pdf"}
-                    className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                    className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
                   >
-                    ⬇️ Download Signed Copy
+                    Download Signed Copy
                   </a>
-                  {!activeProposal.signedSoftcopy.verifiedByDean && (
+                  {!readOnlyPlanMode && !activeProposal.signedSoftcopy.verifiedByDean && (
                     <button
                       type="button"
                       disabled={processingAction}
                       onClick={() => handleProposalAction("VERIFY_SOFTCOPY")}
-                      className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs transition"
+                      className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
                     >
-                      ✅ Verify Signed Softcopy &amp; Complete
+                      Verify Signed Softcopy &amp; Complete
                     </button>
                   )}
                 </div>
@@ -1615,13 +1694,14 @@ export default function DeanEventController() {
                 <iframe
                   title="Signed Softcopy PDF"
                   src={activeProposal.signedSoftcopy.dataUrl}
-                  className="h-[650px] w-full rounded-xl border border-slate-200 bg-slate-100"
+                  className="h-[650px] w-full rounded-xl border border-zinc-200 bg-zinc-50"
                 />
               ) : (
+                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={activeProposal.signedSoftcopy.dataUrl}
                   alt="Signed Hardcopy Scan"
-                  className="mx-auto max-h-[700px] rounded-xl border border-slate-200"
+                  className="mx-auto max-h-[700px] rounded-xl border border-zinc-200"
                 />
               )}
             </div>
@@ -1629,41 +1709,41 @@ export default function DeanEventController() {
         </div>
       )}
 
-            {/* ==================== SUB-TAB: ROUGH PRE-REQUESTS ==================== */}
+      {/* ==================== SUB-TAB: ROUGH PRE-REQUESTS ==================== */}
       {subTab === "rough_requests" && (
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_0_rgba(0,0,0,0.02)] space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
             <div>
-              <h2 className="text-base font-black text-slate-900">Pre-Proposal Rough Requests Queue</h2>
-              <p className="text-xs text-slate-500">Rapid review of concept, date, and estimated budget before official notesheet compilation.</p>
+              <h2 className="text-base font-semibold tracking-tight text-zinc-900">Pre-Proposal Rough Requests Queue</h2>
+              <p className="text-xs text-zinc-500 mt-0.5">Rapid review of concept, date, and estimated budget before official notesheet compilation.</p>
             </div>
             <button
               type="button"
               onClick={fetchAll}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition"
+              className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
             >
               Refresh
             </button>
           </div>
 
-          <div className="space-y-2">
-            <label className="block text-xs font-bold text-slate-700">Dean Review Remarks / Note (Applied on action):</label>
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">Dean Review Remarks (Applied on action)</label>
             <input
               type="text"
               value={roughRemarks}
               onChange={(e) => setRoughRemarks(e.target.value)}
               placeholder="e.g. Approved. Dates verified with central auditorium schedule."
-              className="w-full text-xs p-2.5 rounded-xl border border-slate-300 focus:outline-emerald-500"
+              className="w-full text-xs p-2.5 rounded-xl border border-zinc-200 bg-zinc-50/50 text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
             />
           </div>
 
           {roughRequests.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 font-bold text-xs">No rough requests submitted yet.</div>
+            <div className="py-12 text-center text-zinc-400 font-medium text-xs">No rough requests submitted yet.</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-black">
+                  <tr className="border-b border-zinc-200 bg-zinc-50/80 text-zinc-500 font-medium uppercase tracking-wider text-[11px]">
                     <th className="p-3">Event Name</th>
                     <th className="p-3">Society</th>
                     <th className="p-3">Date</th>
@@ -1673,51 +1753,55 @@ export default function DeanEventController() {
                     <th className="p-3 text-right">Dean Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-zinc-100">
                   {roughRequests.map((r) => (
-                    <tr key={r._id} className="hover:bg-slate-50/60">
-                      <td className="p-3 font-bold text-slate-900">{r.eventName}</td>
-                      <td className="p-3">{r.society}</td>
-                      <td className="p-3">{r.eventDate}</td>
-                      <td className="p-3 font-mono font-bold text-emerald-700">Rs. {formatIndianCurrency(r.estimatedBudget || 0)}/-</td>
-                      <td className="p-3">{r.studentName} ({r.position || "Lead"})</td>
+                    <tr key={r._id} className="hover:bg-zinc-50/70 transition-colors">
+                      <td className="p-3 font-medium text-zinc-900">{r.eventName}</td>
+                      <td className="p-3 text-zinc-600">{r.society}</td>
+                      <td className="p-3 font-mono tabular-nums text-zinc-600">{r.eventDate}</td>
+                      <td className="p-3 font-mono tabular-nums font-medium text-zinc-900">Rs. {formatIndianCurrency(r.estimatedBudget || 0)}/-</td>
+                      <td className="p-3 text-zinc-600">{r.studentName} ({r.position || "Lead"})</td>
                       <td className="p-3">
                         <span
-                          className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium text-[11px] border ${
                             r.status === "APPROVED"
-                              ? "bg-emerald-100 text-emerald-800"
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200/80"
                               : r.status === "DISAPPROVED"
-                              ? "bg-rose-100 text-rose-800"
-                              : "bg-amber-100 text-amber-800"
+                              ? "bg-red-50 text-red-700 border-red-200/80"
+                              : "bg-zinc-100 text-zinc-700 border-zinc-200/80"
                           }`}
                         >
                           {r.status}
                         </span>
                       </td>
                       <td className="p-3 text-right">
+                        {readOnlyPlanMode ? (
+                          <span className="text-[11px] text-zinc-400">Read-only</span>
+                        ) : (
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
                             onClick={() => handleRoughRequestAction(r._id, "APPROVE")}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 transition cursor-pointer"
+                            className="px-2.5 py-1 rounded-md bg-zinc-900 text-white font-medium hover:bg-zinc-800 transition-colors cursor-pointer"
                           >
                             Approve
                           </button>
                           <button
                             type="button"
                             onClick={() => handleRoughRequestAction(r._id, "DISAPPROVE")}
-                            className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold hover:bg-rose-700 transition cursor-pointer"
+                            className="px-2.5 py-1 rounded-md border border-zinc-200 bg-white text-red-600 font-medium hover:bg-red-50 transition-colors cursor-pointer"
                           >
                             Disapprove
                           </button>
                           <button
                             type="button"
                             onClick={() => handleRoughRequestAction(r._id, "WAITING")}
-                            className="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold hover:bg-slate-300 transition cursor-pointer"
+                            className="px-2.5 py-1 rounded-md border border-zinc-200 bg-white text-zinc-700 font-medium hover:bg-zinc-50 transition-colors cursor-pointer"
                           >
                             Waiting
                           </button>
                         </div>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1730,16 +1814,16 @@ export default function DeanEventController() {
 
       {/* ==================== SUB-TAB: BUDGET TABLE LEDGER ==================== */}
       {subTab === "budget_table" && (
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-slate-100">
+        <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_0_rgba(0,0,0,0.02)] space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-zinc-100">
             <div>
-              <h2 className="text-base font-black text-slate-900">Event Budgets Ledger &amp; Allocation</h2>
-              <p className="text-xs text-slate-500">Institutional tracking of sanctioned event budgets, revenue models, and expenditure breakdowns.</p>
+              <h2 className="text-base font-semibold tracking-tight text-zinc-900">Event Budgets Ledger &amp; Allocation</h2>
+              <p className="text-xs text-zinc-500 mt-0.5">Institutional tracking of sanctioned event budgets, revenue models, and expenditure breakdowns.</p>
             </div>
             <button
               type="button"
               onClick={fetchAll}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition"
+              className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
             >
               Refresh Ledger
             </button>
@@ -1747,27 +1831,27 @@ export default function DeanEventController() {
 
           {/* Metric Overview Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
-              <span className="block text-xs font-bold uppercase text-emerald-800">Total Sanctioned Budget</span>
-              <span className="text-2xl font-black font-mono text-emerald-700">Rs. {formatIndianCurrency(totalSanctioned)}/-</span>
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-4">
+              <span className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">Total Sanctioned Budget</span>
+              <span className="mt-1 block text-2xl font-semibold font-mono tabular-nums text-zinc-900">Rs. {formatIndianCurrency(totalSanctioned)}/-</span>
             </div>
-            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4">
-              <span className="block text-xs font-bold uppercase text-indigo-800">Total Projected Revenue</span>
-              <span className="text-2xl font-black font-mono text-indigo-700">Rs. {formatIndianCurrency(totalRevenue)}/-</span>
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-4">
+              <span className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">Total Projected Revenue</span>
+              <span className="mt-1 block text-2xl font-semibold font-mono tabular-nums text-zinc-900">Rs. {formatIndianCurrency(totalRevenue)}/-</span>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
-              <span className="block text-xs font-bold uppercase text-slate-700">Tracked Budget Records</span>
-              <span className="text-2xl font-black text-slate-800">{budgets.length} Events</span>
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-4">
+              <span className="block text-[11px] font-medium uppercase tracking-wider text-zinc-500">Tracked Budget Records</span>
+              <span className="mt-1 block text-2xl font-semibold font-mono tabular-nums text-zinc-900">{budgets.length} Events</span>
             </div>
           </div>
 
           {budgets.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 font-bold text-xs">No event budgets recorded yet.</div>
+            <div className="py-12 text-center text-zinc-400 font-medium text-xs">No event budgets recorded yet.</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-black">
+                  <tr className="border-b border-zinc-200 bg-zinc-50/80 text-zinc-500 font-medium uppercase tracking-wider text-[11px]">
                     <th className="p-3">Event Name</th>
                     <th className="p-3">Society</th>
                     <th className="p-3">Academic Year</th>
@@ -1778,18 +1862,18 @@ export default function DeanEventController() {
                     <th className="p-3">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-zinc-100">
                   {budgets.map((b) => (
-                    <tr key={b._id} className="hover:bg-slate-50/60">
-                      <td className="p-3 font-bold text-slate-900">{b.eventName}</td>
-                      <td className="p-3">{b.society}</td>
-                      <td className="p-3 text-slate-500">{b.academicYear || "2025-2026"}</td>
-                      <td className="p-3 font-mono font-bold text-emerald-700">Rs. {formatIndianCurrency(b.budgetTotal || 0)}/-</td>
-                      <td className="p-3 text-[11px] text-slate-500 max-w-xs truncate">{b.budgetInWords}</td>
-                      <td className="p-3 font-mono text-slate-700">Rs. {formatIndianCurrency(b.revenueTotal || 0)}/-</td>
-                      <td className="p-3 font-bold text-slate-600">{b.itemsCount || 0}</td>
+                    <tr key={b._id} className="hover:bg-zinc-50/70 transition-colors">
+                      <td className="p-3 font-medium text-zinc-900">{b.eventName}</td>
+                      <td className="p-3 text-zinc-600">{b.society}</td>
+                      <td className="p-3 font-mono tabular-nums text-zinc-500">{b.academicYear || "2025-2026"}</td>
+                      <td className="p-3 font-mono tabular-nums font-medium text-zinc-900">Rs. {formatIndianCurrency(b.budgetTotal || 0)}/-</td>
+                      <td className="p-3 text-[11px] text-zinc-500 max-w-xs truncate">{b.budgetInWords}</td>
+                      <td className="p-3 font-mono tabular-nums text-zinc-600">Rs. {formatIndianCurrency(b.revenueTotal || 0)}/-</td>
+                      <td className="p-3 font-mono tabular-nums text-zinc-600">{b.itemsCount || 0}</td>
                       <td className="p-3">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-bold text-[10px]">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-md border font-medium text-[11px] ${getStatusBadge(b.status)}`}>
                           {b.status}
                         </span>
                       </td>
@@ -1804,18 +1888,18 @@ export default function DeanEventController() {
 
       {/* ==================== SUB-TAB: SOCIETY FILE VAULT ==================== */}
       {subTab === "society_files" && (
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-slate-100">
+        <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_3px_0_rgba(0,0,0,0.02)] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-zinc-100">
             <div>
-              <h2 className="text-base font-black text-slate-900">Society-Wise Administrative File Storage</h2>
-              <p className="text-xs text-slate-500">Access stage backdrops (12x8 ft), posters, signed MoUs, and society logos cataloged by society.</p>
+              <h2 className="text-base font-semibold tracking-tight text-zinc-900">Society-Wise Administrative File Storage</h2>
+              <p className="text-xs text-zinc-500 mt-0.5">Access stage backdrops (12x8 ft), posters, signed MoUs, and society logos cataloged by society.</p>
             </div>
 
             <div className="flex items-center gap-2">
               <select
                 value={fileTypeFilter}
                 onChange={(e) => setFileTypeFilter(e.target.value)}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-bold text-slate-700"
+                className="text-xs bg-white border border-zinc-200 rounded-lg px-3 py-1.5 font-medium text-zinc-700 focus:outline-none focus:ring-1 focus:ring-zinc-900"
               >
                 <option value="ALL">All File Types</option>
                 <option value="BANNER">Banners (Stage 12x8, Gate 8x4)</option>
@@ -1828,7 +1912,7 @@ export default function DeanEventController() {
               <button
                 type="button"
                 onClick={fetchAll}
-                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 transition"
+                className="px-3 py-1.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors cursor-pointer"
               >
                 Refresh
               </button>
@@ -1836,7 +1920,7 @@ export default function DeanEventController() {
           </div>
 
           {societyFiles.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 font-bold text-xs">No files uploaded across societies yet.</div>
+            <div className="py-12 text-center text-zinc-400 font-medium text-xs">No files uploaded across societies yet.</div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {societyFiles
@@ -1844,45 +1928,46 @@ export default function DeanEventController() {
                 .map((file) => (
                   <div
                     key={file._id}
-                    className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 hover:bg-white transition space-y-3"
+                    className="border border-zinc-200/80 rounded-xl p-4 bg-zinc-50/40 hover:bg-white hover:border-zinc-300 transition-colors space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase">
+                      <span className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200/80 text-zinc-700 text-[10px] font-medium uppercase tracking-wider">
                         {file.fileType}
                       </span>
-                      <span className="text-[10px] font-bold text-slate-400">
+                      <span className="text-[11px] font-mono tabular-nums text-zinc-400">
                         {file.fileDimensions || file.mimeType}
                       </span>
                     </div>
 
                     <div>
-                      <h4 className="font-black text-sm text-slate-900 truncate">{file.fileName}</h4>
-                      <p className="text-xs text-slate-500">
-                        <strong>Society:</strong> {file.society} &bull; {file.eventName || "General Asset"}
+                      <h4 className="font-semibold text-sm text-zinc-900 truncate">{file.fileName}</h4>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        <span className="text-zinc-400">Society:</span> <span className="font-medium text-zinc-700">{file.society}</span> &bull; {file.eventName || "General Asset"}
                       </p>
                     </div>
 
                     {file.dataUrl && file.dataUrl.startsWith("data:image") ? (
+                      // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={file.dataUrl}
                         alt={file.fileName}
-                        className="w-full h-32 object-contain bg-slate-100 rounded-xl border border-slate-200"
+                        className="w-full h-32 object-contain bg-white rounded-lg border border-zinc-200/80"
                       />
                     ) : (
-                      <div className="w-full h-24 flex items-center justify-center bg-slate-100 rounded-xl border border-slate-200 text-slate-400 text-xs font-bold">
+                      <div className="w-full h-24 flex items-center justify-center bg-white rounded-lg border border-zinc-200/80 text-zinc-400 text-xs font-medium">
                         Attached PDF / Document
                       </div>
                     )}
 
-                    <div className="pt-2 flex items-center justify-between text-xs">
+                    <div className="pt-2 border-t border-zinc-100 flex items-center justify-between text-xs">
                       <a
                         href={file.dataUrl}
                         download={file.fileName}
-                        className="text-emerald-600 hover:text-emerald-800 font-bold hover:underline"
+                        className="text-zinc-900 hover:underline font-medium"
                       >
                         Download Asset
                       </a>
-                      <span className="text-slate-400 text-[10px]">{file.uploadedByName}</span>
+                      <span className="text-zinc-400 text-[11px]">{file.uploadedByName}</span>
                     </div>
                   </div>
                 ))}
@@ -1892,14 +1977,12 @@ export default function DeanEventController() {
       )}
 
       {/* ==================== SUB-TAB 2: DEPARTMENT DIRECTORY MANAGER ==================== */}
-
-      {/* ==================== SUB-TAB 2: DEPARTMENT DIRECTORY MANAGER ==================== */}
       {subTab === "directory" && (
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Directory List */}
           <div className="space-y-3 lg:col-span-7">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black uppercase tracking-wider text-slate-800">
+              <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
                 Configured KIIT Departments &amp; Requirement Mappings
               </h3>
               <button
@@ -1916,7 +1999,7 @@ export default function DeanEventController() {
                     });
                   }
                 }}
-                className="text-xs font-semibold text-emerald-700 underline hover:text-emerald-800"
+                className="text-xs font-medium text-zinc-700 underline hover:text-zinc-900 cursor-pointer"
               >
                 Reset to Defaults
               </button>
@@ -1925,23 +2008,23 @@ export default function DeanEventController() {
             {departments.map((d) => (
               <div
                 key={d.categoryKey}
-                className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs transition hover:border-slate-300 hover:shadow-md"
+                className="rounded-xl border border-zinc-200/80 bg-white p-4 transition-colors hover:border-zinc-300 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)]"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-extrabold uppercase text-emerald-800">
-                      Category Key: {d.categoryKey}
+                    <span className="rounded-md bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-zinc-700">
+                      Key: {d.categoryKey}
                     </span>
-                    <h4 className="mt-1 text-sm font-black text-slate-900">{d.name}</h4>
-                    <p className="text-xs font-semibold text-emerald-700">To: {d.primaryEmail}</p>
+                    <h4 className="mt-1.5 text-sm font-semibold text-zinc-900">{d.name}</h4>
+                    <p className="text-xs font-medium text-zinc-700 mt-0.5">To: {d.primaryEmail}</p>
                     {Array.isArray(d.ccEmails) && d.ccEmails.length > 0 && (
-                      <p className="text-[11px] text-slate-500">CC: {d.ccEmails.join(", ")}</p>
+                      <p className="text-[11px] text-zinc-500">CC: {d.ccEmails.join(", ")}</p>
                     )}
                     {d.contactPerson && (
-                      <p className="text-[11px] text-slate-600 font-medium">Attention: {d.contactPerson}</p>
+                      <p className="text-[11px] text-zinc-500">Attention: {d.contactPerson}</p>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() =>
@@ -1955,14 +2038,14 @@ export default function DeanEventController() {
                           defaultHeaderNote: d.defaultHeaderNote || "",
                         })
                       }
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
                     >
                       Edit
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteDepartment(d.categoryKey)}
-                      className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition"
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                     >
                       Delete
                     </button>
@@ -1975,13 +2058,13 @@ export default function DeanEventController() {
           {/* Add / Edit Department Form */}
           <form
             onSubmit={handleSaveDepartment}
-            className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5"
+            className="space-y-3 rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-[0_1px_2px_0_rgba(0,0,0,0.02)] lg:col-span-5 h-fit"
           >
-            <h3 className="text-sm font-black uppercase tracking-wider text-slate-800">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-700 pb-2 border-b border-zinc-100">
               Add / Update Department Mapping
             </h3>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                 Requirement Category Key (e.g. VENUE, TECHNICAL, FOOD, MARKETING, FINANCE)
               </label>
               <input
@@ -1991,22 +2074,22 @@ export default function DeanEventController() {
                 onChange={(e) =>
                   setDeptForm({ ...deptForm, categoryKey: e.target.value.toUpperCase() })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Department Name *</label>
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">Department Name *</label>
               <input
                 type="text"
                 required
                 value={deptForm.name}
                 onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
                 placeholder="e.g. Estate & Campus Venue Department"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                 Primary Department Email *
               </label>
               <input
@@ -2015,11 +2098,11 @@ export default function DeanEventController() {
                 value={deptForm.primaryEmail}
                 onChange={(e) => setDeptForm({ ...deptForm, primaryEmail: e.target.value })}
                 placeholder="e.g. estate.venues@kiit.ac.in"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                 CC Emails (comma-separated)
               </label>
               <input
@@ -2027,11 +2110,11 @@ export default function DeanEventController() {
                 value={deptForm.ccEmails}
                 onChange={(e) => setDeptForm({ ...deptForm, ccEmails: e.target.value })}
                 placeholder="ksac.office@kiit.ac.in, registrar@kiit.ac.in"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                 Recipient Title / Contact Person
               </label>
               <input
@@ -2039,11 +2122,11 @@ export default function DeanEventController() {
                 value={deptForm.contactPerson}
                 onChange={(e) => setDeptForm({ ...deptForm, contactPerson: e.target.value })}
                 placeholder="e.g. Deputy Director (Estate)"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                 Default Email Subject Template
               </label>
               <input
@@ -2052,26 +2135,26 @@ export default function DeanEventController() {
                 onChange={(e) =>
                   setDeptForm({ ...deptForm, defaultSubjectTemplate: e.target.value })
                 }
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label className="mb-1 block text-[11px] font-medium text-zinc-600">
                 Default Opening Paragraph
               </label>
               <textarea
                 rows={2}
                 value={deptForm.defaultHeaderNote}
                 onChange={(e) => setDeptForm({ ...deptForm, defaultHeaderNote: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white p-2.5 text-xs text-slate-900 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 transition"
+                className="w-full rounded-lg border border-zinc-200 bg-zinc-50/50 focus:bg-white p-2.5 text-xs text-zinc-900 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 focus:outline-none transition-all"
               />
             </div>
             <button
               type="submit"
               disabled={savingDept}
-              className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50 transition active:scale-95"
+              className="w-full rounded-lg bg-zinc-900 py-2.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {savingDept ? "Saving..." : "💾 Save Department Configuration"}
+              {savingDept ? "Saving..." : "Save Department Configuration"}
             </button>
           </form>
         </div>

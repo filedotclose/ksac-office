@@ -1,4 +1,4 @@
-﻿/**
+/**
  * KSAC Event Proposal Presets, Dropdown Schemas, INR-to-Words Converter,
  * Role Authorization Guards, and Department Requirement Extractor.
  */
@@ -438,11 +438,14 @@ export function formatIndianCurrency(amount: number): string {
 }
 
 /**
- * Checks if a user is authorized to access the Event Proposal workflow.
+ * Checks if a user is authorized to draft, edit, and submit Event Proposals and Pre-Proposal Rough Requests.
  * Allowed:
- * - Society Presidents & Vice-Presidents
+ * - Society Presidents & Vice-Presidents (role === "president" | "vice_president", or isSocietyLead === true, or position / societyPositions designating President / Vice-President)
  * - Faculty In-Charge (`role === "fic"`)
  * - Dean KSAC (`role === "dean"`) and Admin (`role === "admin"`)
+ *
+ * Normal Students (role === "student" without lead designation) are NOT authorized to draft proposals;
+ * they receive read-only attendee privileges to browse approved campus events.
  */
 export function isAuthorizedForEventProposal(user: {
   role?: string;
@@ -452,10 +455,18 @@ export function isAuthorizedForEventProposal(user: {
   societyPositions?: Array<{ society: string; position: string; allocatedRoom?: string }>;
 } | null | undefined): boolean {
   if (!user) return false;
-  if (user.role === "dean" || user.role === "admin" || user.role === "ksac") return true;
+  if (
+    user.role === "superadmin" ||
+    user.role === "dean" ||
+    user.role === "ksac_admin" ||
+    user.role === "admin" ||
+    user.role === "ksac"
+  ) {
+    return true;
+  }
   if (user.role === "fic") return true;
   if (user.role === "president" || user.role === "vice_president") return true;
-  if (user.role !== "student") return false;
+  if (user.isSocietyLead === true) return true;
 
   const allowedPositions = ["president", "vice-president", "vice president", "lead", "coordinator"];
   if (user.position && allowedPositions.includes(user.position.trim().toLowerCase())) {
@@ -469,11 +480,270 @@ export function isAuthorizedForEventProposal(user: {
   ) {
     return true;
   }
-  if (user.isSocietyLead === true) {
+  return false;
+}
+
+/**
+ * Returns whether the user is a Society President, Vice-President, or Lead.
+ */
+export function isSocietyLeadUser(user: {
+  role?: string;
+  isSocietyLead?: boolean;
+  position?: string;
+  societyPositions?: Array<{ society: string; position: string; allocatedRoom?: string }>;
+} | null | undefined): boolean {
+  if (!user) return false;
+  if (user.role === "president" || user.role === "vice_president") return true;
+  if (user.isSocietyLead === true) return true;
+  const leadPositions = ["president", "vice-president", "vice president", "lead", "coordinator"];
+  if (user.position && leadPositions.includes(user.position.trim().toLowerCase())) {
+    return true;
+  }
+  if (
+    Array.isArray(user.societyPositions) &&
+    user.societyPositions.some(
+      (sp) => sp.position && leadPositions.includes(sp.position.trim().toLowerCase())
+    )
+  ) {
     return true;
   }
   return false;
 }
+
+export function isSuperAdminRole(user: { role?: string } | null | undefined): boolean {
+  return Boolean(user && user.role === "superadmin");
+}
+
+export function isDeanOrSuperAdmin(user: { role?: string } | null | undefined): boolean {
+  return Boolean(user && (user.role === "dean" || user.role === "superadmin"));
+}
+
+export function isKsacAdminRole(user: { role?: string } | null | undefined): boolean {
+  return Boolean(
+    user && (user.role === "ksac_admin" || user.role === "admin" || user.role === "ksac")
+  );
+}
+
+export function isFicRole(user: { role?: string } | null | undefined): boolean {
+  return Boolean(user && user.role === "fic");
+}
+
+export function isDocumentApprovedForPrint(status?: string): boolean {
+  return (
+    status === "APPROVED" ||
+    status === "SIGNED_SOFTCOPY_SUBMITTED" ||
+    status === "COMPLETED"
+  );
+}
+
+export function canUserDownloadProposal(
+  user: { role?: string } | null | undefined,
+  status?: string
+): boolean {
+  if (!user) return false;
+  if (isDeanOrSuperAdmin(user)) return true;
+  return isDocumentApprovedForPrint(status);
+}
+
+/**
+ * Resolves user display designation based on role, position, and society leadership.
+ */
+export function getUserDesignation(user: {
+  role?: string;
+  isSocietyLead?: boolean;
+  position?: string;
+  society?: string;
+} | null | undefined): string {
+  if (!user) return "Guest";
+  if (user.role === "superadmin") return "Superadmin";
+  if (user.role === "dean") return "Dean KSAC";
+  if (user.role === "ksac_admin" || user.role === "admin" || user.role === "ksac") {
+    return "KSAC Admin";
+  }
+  if (user.role === "fic") return "Faculty In-Charge";
+  if (user.role === "warden") return "Chief Warden";
+  if (user.role === "president") return "Society President";
+  if (user.role === "vice_president") return "Vice-President";
+  if (user.position) {
+    const pos = user.position.trim().toLowerCase();
+    if (pos === "president") return "Society President";
+    if (pos === "vice-president" || pos === "vice president") return "Vice-President";
+  }
+  if (user.isSocietyLead) return user.position || "Society Lead";
+  if (user.role === "student") return "Student (Attendee)";
+  return user.position || user.role?.toUpperCase() || "Student";
+}
+
+/**
+ * Resolves the list of societies a user has authorized administrative/leadership privileges for.
+ * - Superadmin / Dean / KSAC Admin: Returns ["*"] (global authority)
+ * - Faculty In-Charge: Returns at most 1 assigned society from user.assignedSocieties
+ * - Society Presidents & Vice-Presidents: Returns affiliated societies from `user.society` and `user.societyPositions`
+ * - General Students (Attendees): Returns [] (no society authority)
+ */
+export function getUserAuthorizedSocieties(user: {
+  role?: string;
+  isSocietyLead?: boolean;
+  position?: string;
+  society?: string;
+  assignedSocieties?: string[];
+  societyPositions?: Array<{ society: string; position?: string }>;
+} | null | undefined): string[] {
+  if (!user) return [];
+  if (
+    user.role === "superadmin" ||
+    user.role === "dean" ||
+    user.role === "ksac_admin" ||
+    user.role === "admin" ||
+    user.role === "ksac"
+  ) {
+    return ["*"];
+  }
+  if (user.role === "fic") {
+    const first = Array.isArray(user.assignedSocieties)
+      ? user.assignedSocieties.map((s) => s.trim()).filter(Boolean)[0]
+      : undefined;
+    return first ? [first] : [];
+  }
+
+  const societies = new Set<string>();
+  if (
+    user.society &&
+    user.society.trim() !== "" &&
+    user.society.trim().toLowerCase() !== "general student body"
+  ) {
+    societies.add(user.society.trim());
+  }
+  if (Array.isArray(user.societyPositions)) {
+    for (const sp of user.societyPositions) {
+      if (
+        sp?.society &&
+        sp.society.trim() !== "" &&
+        sp.society.trim().toLowerCase() !== "general student body"
+      ) {
+        societies.add(sp.society.trim());
+      }
+    }
+  }
+  return Array.from(societies);
+}
+
+/**
+ * Standardizes signatory and position labels (e.g. "vice president" -> "Vice-President").
+ */
+export function standardizeSignatoryPosition(pos: string): string {
+  if (!pos) return "President";
+  const lower = pos.trim().toLowerCase();
+  if (lower === "vice-president" || lower === "vice president" || lower === "vp") {
+    return "Vice-President";
+  }
+  if (lower === "president") {
+    return "President";
+  }
+  if (lower === "faculty in-charge" || lower === "fic") {
+    return "Faculty In-Charge";
+  }
+  if (lower === "dean" || lower === "dean ksac") {
+    return "Dean KSAC";
+  }
+  if (lower === "ksac admin" || lower === "ksac_admin") {
+    return "KSAC Admin";
+  }
+  if (lower === "superadmin") {
+    return "Superadmin";
+  }
+  if (lower === "student" || lower === "attendee") {
+    return "Student";
+  }
+  return pos.trim();
+}
+
+/**
+ * Resolves the standardized position title for a user in a given society.
+ */
+export function getUserRoleInSociety(
+  user: {
+    role?: string;
+    isSocietyLead?: boolean;
+    position?: string;
+    society?: string;
+    societyPositions?: Array<{ society: string; position?: string }>;
+  } | null | undefined,
+  targetSociety?: string
+): string {
+  if (!user) return "Student";
+  if (user.role === "superadmin") return "Superadmin";
+  if (user.role === "dean") return "Dean KSAC";
+  if (user.role === "ksac_admin" || user.role === "admin" || user.role === "ksac") {
+    return "KSAC Admin";
+  }
+  if (user.role === "fic") return "Faculty In-Charge";
+
+  const cleanTarget = (targetSociety || user.society || "").trim().toLowerCase();
+
+  // Check specific societyPositions match first
+  if (cleanTarget && Array.isArray(user.societyPositions)) {
+    const match = user.societyPositions.find(
+      (sp) => sp.society && sp.society.trim().toLowerCase() === cleanTarget
+    );
+    if (match && match.position) {
+      return standardizeSignatoryPosition(match.position);
+    }
+  }
+
+  // Check user.position
+  if (user.position && user.position.trim() !== "") {
+    return standardizeSignatoryPosition(user.position);
+  }
+
+  // Check user.role
+  if (user.role === "vice_president") return "Vice-President";
+  if (user.role === "president") return "President";
+  if (user.isSocietyLead) return "President";
+  if (user.role === "student") return "Student";
+
+  return "President";
+}
+
+/**
+ * Validates whether a user has administrative/leadership authority for a specific society.
+ */
+export function isUserAuthorizedForSociety(
+  user: {
+    role?: string;
+    isSocietyLead?: boolean;
+    position?: string;
+    society?: string;
+    assignedSocieties?: string[];
+    societyPositions?: Array<{ society: string; position?: string }>;
+  } | null | undefined,
+  targetSociety: string
+): boolean {
+  if (!user || !targetSociety || targetSociety.trim() === "") return false;
+  const cleanTarget = targetSociety.trim().toLowerCase();
+
+  // Dean KSAC, Superadmin & KSAC Admin have global scope
+  if (
+    user.role === "superadmin" ||
+    user.role === "dean" ||
+    user.role === "ksac_admin" ||
+    user.role === "admin" ||
+    user.role === "ksac"
+  ) {
+    return true;
+  }
+
+  // FIC has authority over their single assigned society
+  if (user.role === "fic") {
+    const ficSocieties = getUserAuthorizedSocieties(user);
+    return ficSocieties.some((s) => s.toLowerCase() === cleanTarget);
+  }
+
+  // Society Presidents & Vice-Presidents must have society affiliation
+  const authorized = getUserAuthorizedSocieties(user);
+  return authorized.some((s) => s.toLowerCase() === cleanTarget);
+}
+
 
 export interface GeneratedDepartmentMail {
   categoryKey: string;
