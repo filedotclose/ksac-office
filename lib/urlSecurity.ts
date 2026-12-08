@@ -14,14 +14,11 @@ export const VALID_PAGE_ROUTES = new Set([
 export const STATIC_FILE_PREFIXES = [
   "/_next/",
   "/icons/",
-  "/images/",
   "/logos/",
 ];
 
 export const STATIC_EXACT_FILES = new Set([
   "/favicon.ico",
-  "/TECHNOVA_2026_Approval_Document.html",
-  "/TECHNOVA_2026_Approval_Document.pdf",
 ]);
 
 export const POST_ONLY_API_ROUTES = new Set([

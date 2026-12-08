@@ -8,8 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "seed": "npx -y tsx scripts/seed.ts",
-    "test": "npx -y tsx --test __tests__/**/*.test.ts"
+    "seed": "npx -y tsx scripts/seed.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

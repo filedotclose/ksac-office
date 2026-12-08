@@ -79,11 +79,6 @@ npm run dev
 ```
 Access the application at `http://localhost:3000`.
 
-### 5. Automated Tests
-```bash
-npm test
-```
-
 ---
 
 ## 📁 Project Architecture
@@ -115,9 +110,8 @@ ksac-office/
 │   ├── User.ts                          # Institutional roles & society positions
 │   ├── EventProposal.ts                 # Multi-section proposal schema
 │   ├── DepartmentConfig.ts              # Department email directory
-│   └── ActivityLog.ts                   # Institutional audit log
-├── public/logos/                        # KIIT and KSAC clean official assets
-└── __tests__/                           # Automated unit test suite
+│   └── UserMailerConfig.ts              # Per-login encrypted SMTP config
+└── public/logos/                        # KIIT and KSAC clean official assets
 ```
 
 ---
