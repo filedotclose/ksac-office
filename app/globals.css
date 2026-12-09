@@ -126,6 +126,19 @@
     min-height: 2.75rem;
   }
 
+  .office-account-panel {
+    position: absolute;
+    inset-block-start: calc(100% + 0.5rem);
+    inset-inline: max(clamp(0.875rem, 3vw, 2rem), var(--sal)) max(clamp(0.875rem, 3vw, 2rem), var(--sar));
+  }
+
+  @media (min-width: 768px) {
+    .office-account-panel {
+      inset-inline-start: auto;
+      inline-size: 18rem;
+    }
+  }
+
   .office-tab {
     @apply inline-flex max-w-full cursor-pointer items-center rounded-md px-2.5 py-1 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900;
     min-height: 2.0625rem;

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -15,6 +15,8 @@ interface NavbarProps {
 export default function Navbar({ user, onLogout }: NavbarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const accountDisclosure = useRef<HTMLDetailsElement>(null);
+  const accountTrigger = useRef<HTMLElement>(null);
 
   // Prevent BFCache stale session restoration after logout (matching KSAC Gatepass)
   useEffect(() => {
@@ -28,6 +30,21 @@ export default function Navbar({ user, onLogout }: NavbarProps) {
       window.removeEventListener("pageshow", handlePageShow);
     };
   }, []);
+
+  useEffect(() => {
+    const closeFromOutside = (event: PointerEvent) => {
+      const disclosure = accountDisclosure.current;
+      if (disclosure?.open && event.target instanceof Node && !disclosure.contains(event.target)) {
+        disclosure.open = false;
+      }
+    };
+    document.addEventListener("pointerdown", closeFromOutside);
+    return () => document.removeEventListener("pointerdown", closeFromOutside);
+  }, []);
+
+  const closeAccount = () => {
+    if (accountDisclosure.current) accountDisclosure.current.open = false;
+  };
 
   const handleLogout = async () => {
     try {
@@ -54,32 +71,51 @@ export default function Navbar({ user, onLogout }: NavbarProps) {
 
   return (
     <header className="relative z-30 border-b border-zinc-200 bg-white">
-      <nav aria-label="Primary navigation" className="office-shell grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-        <Link href="/landing" className="col-start-1 row-start-1 flex w-fit items-center gap-2 text-lg font-semibold tracking-tight text-[#123b29]" aria-label="KSAC Office home">
+      <nav aria-label="Primary navigation" className="office-shell relative grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 py-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <Link href="/landing" onClick={closeAccount} className="col-start-1 row-start-1 flex w-fit items-center gap-2 text-lg font-semibold tracking-tight text-[#123b29]" aria-label="KSAC Office home">
           <Image src="/logos/ksac-clean.png" width={39} height={28} alt="" className="h-7 w-auto shrink-0 rounded-sm" />
           <span>KSAC Office</span>
         </Link>
 
         <div className="col-span-2 row-start-2 flex flex-wrap gap-1 md:col-span-1 md:col-start-2 md:row-start-1">
-          <Link href="/landing" aria-current={isLanding ? "page" : undefined} className="office-tab">Event calendar</Link>
-          {canAccessHub && <Link href="/dashboard" aria-current={isDashboard ? "page" : undefined} className="office-tab">Office Hub</Link>}
+          <Link href="/landing" onClick={closeAccount} aria-current={isLanding ? "page" : undefined} className="office-tab">Event calendar</Link>
+          {canAccessHub && <Link href="/dashboard" onClick={closeAccount} aria-current={isDashboard ? "page" : undefined} className="office-tab">Office Hub</Link>}
         </div>
 
-        <details className="relative col-start-2 row-start-1 justify-self-end md:col-start-3">
-          <summary className="office-button list-none [&::-webkit-details-marker]:hidden" aria-label="Account menu">
-            <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-[10px] font-semibold">
+        <details
+          ref={accountDisclosure}
+          className="group col-start-2 row-start-1 min-w-0 justify-self-end md:col-start-3"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && event.currentTarget.open) {
+              event.preventDefault();
+              closeAccount();
+              accountTrigger.current?.focus();
+            }
+          }}
+        >
+          <summary ref={accountTrigger} className="office-button list-none gap-2 px-2.5 py-1.5 [&::-webkit-details-marker]:hidden" aria-label="Account menu">
+            <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-100 text-[10px] font-semibold">
               {(user.name || roleLabel).trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("")}
             </span>
-            <span className="hidden max-w-28 truncate sm:inline">{roleLabel}</span>
-            <span aria-hidden="true" className="text-zinc-500">⌄</span>
+            <span className="hidden max-w-36 truncate md:inline">{roleLabel}</span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-3.5 shrink-0 text-zinc-600 group-open:rotate-180" aria-hidden="true">
+              <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </summary>
-          <div className="absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-2rem)] space-y-3 rounded-lg border border-zinc-200 bg-white p-3">
-            <div className="space-y-0.5 [overflow-wrap:anywhere]">
-              <p className="text-sm font-semibold">{user.name}</p>
-              <p className="text-xs text-zinc-600">{roleLabel}</p>
-              {user.rollNo && <p className="font-mono text-xs tabular-nums text-zinc-500">{user.rollNo}</p>}
+          <div className="office-account-panel z-10 rounded-xl border border-zinc-200 bg-white shadow-sm">
+            <div className="space-y-1 border-b border-zinc-200 px-4 py-3.5 [overflow-wrap:anywhere]">
+              <p className="text-sm leading-snug font-semibold">{user.name}</p>
+              <p className="text-xs leading-snug text-zinc-600">{roleLabel}</p>
+              {user.rollNo && <p className="font-mono text-xs tabular-nums text-zinc-600">{user.rollNo}</p>}
             </div>
-            <button type="button" onClick={handleLogout} className="office-button w-full">Sign out</button>
+            <div className="p-2.5">
+              <button type="button" onClick={handleLogout} className="office-button min-h-11 w-full justify-start gap-2.5 border-transparent px-3 text-left hover:bg-zinc-100">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0" aria-hidden="true">
+                  <path d="M9 4H4v12h5m-1-6h9m-3-3 3 3-3 3" />
+                </svg>
+                Sign out
+              </button>
+            </div>
           </div>
         </details>
       </nav>

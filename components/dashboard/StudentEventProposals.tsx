@@ -807,6 +807,8 @@ export default function StudentEventProposals({
     return matchesStatus && matchesSearch;
   });
   const draftCount = activeProposals.filter((proposal) => proposal.status === "DRAFT").length;
+  const hasFilters = statusFilter !== "ALL" || Boolean(searchQuery.trim());
+  const showFirstProposalAction = isLead && !loading && activeProposals.length === 0 && !hasFilters;
   const priorityProposal = isLead
     ? activeProposals.find((proposal) => REVISION_STATUSES.includes(proposal.status) && !isProposalLockedFromEditing(proposal))
       ?? activeProposals.find((proposal) => proposal.status === "DRAFT" && !isProposalLockedFromEditing(proposal))
@@ -1056,22 +1058,26 @@ export default function StudentEventProposals({
 
       {viewMode === "list" && (
         <section aria-labelledby="society-proposals-title" className="min-w-0 space-y-4">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-3">
+          <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-zinc-200 pb-4">
             <div>
               <h2 id="society-proposals-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">{isLead ? "My proposals" : "Campus events"}</h2>
               {isLead && <p className="mt-1 text-sm text-zinc-600">Draft events, respond to reviewers, and manage signed copies.</p>}
             </div>
-            {isLead && <button type="button" onClick={startNewProposal} className="office-button office-button-primary"><span aria-hidden="true">+</span> New proposal</button>}
+            {isLead && !showFirstProposalAction && (
+              <button type="button" onClick={startNewProposal} className="office-button office-button-primary gap-2 px-3.5 py-2">
+                <span aria-hidden="true">+</span> New proposal
+              </button>
+            )}
           </header>
 
-          {priorityProposal && statusFilter === "ALL" && !searchQuery.trim() && (
+          {priorityProposal && !hasFilters && (
             <section aria-label="Your next action" className="grid min-w-0 gap-3 rounded-lg border border-zinc-200 border-l-4 border-l-[#a6be66] bg-white p-3.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-4">
               <div className="min-w-0">
                 <p className="text-[11px] font-medium tracking-wider text-zinc-600 uppercase">Your next action</p>
                 <h3 className="mt-1 text-lg leading-tight font-semibold tracking-tight">{priorityProposal.eventName || "Untitled proposal"}</h3>
                 <p className="mt-1 text-sm text-zinc-600">{priorityProposal.status === "DRAFT" ? "Resume your draft when you are ready to submit." : "A reviewer has requested changes to this proposal."}</p>
               </div>
-              <button type="button" className="office-button justify-self-start" onClick={() => handleEditProposal(priorityProposal)}>
+              <button type="button" className="office-button justify-self-start gap-2 px-3.5 py-2" onClick={() => handleEditProposal(priorityProposal)}>
                 {priorityProposal.status === "DRAFT" ? "Continue draft" : "Respond to feedback"} <span aria-hidden="true">→</span>
               </button>
             </section>
@@ -1101,10 +1107,22 @@ export default function StudentEventProposals({
             {loading && proposals.length === 0 ? (
               <p role="status" className="p-5 text-sm text-zinc-600">Loading proposals…</p>
             ) : orderedProposals.length === 0 ? (
-              <div className="space-y-2 px-4 py-7 sm:px-6">
-                <h3 className="text-lg font-semibold tracking-tight">{statusFilter === "ALL" && !searchQuery ? "No proposals yet" : "No proposals match these filters"}</h3>
-                <p className="text-sm text-zinc-600">{statusFilter === "ALL" && !searchQuery ? "New proposals will appear here as soon as you save a draft." : "Clear the search and status filters to see all active proposals."}</p>
-                {statusFilter !== "ALL" || searchQuery ? <button type="button" className="office-button" onClick={() => { setStatusFilter("ALL"); setSearchQuery(""); }}>Clear filters</button> : isLead && <button type="button" className="office-button" onClick={startNewProposal}>Create a proposal</button>}
+              <div className="grid items-start gap-4 px-5 py-7 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-6 sm:px-7 sm:py-8">
+                <div className="min-w-0 space-y-1.5">
+                  <h3 className="text-lg font-semibold tracking-tight">{hasFilters ? "No proposals match these filters" : "No proposals yet"}</h3>
+                  <p className="max-w-md text-sm leading-relaxed text-zinc-600">
+                    {hasFilters ? "Clear the search and status filters to see all active proposals." : "Your proposals will appear here once you save your first draft."}
+                  </p>
+                </div>
+                {hasFilters ? (
+                  <button type="button" className="office-button justify-self-start px-3.5 py-2" onClick={() => { setStatusFilter("ALL"); setSearchQuery(""); }}>
+                    Clear filters
+                  </button>
+                ) : isLead && (
+                  <button type="button" className="office-button office-button-primary justify-self-start gap-2 px-4 py-2" onClick={startNewProposal}>
+                    <span aria-hidden="true">+</span> Create your first proposal
+                  </button>
+                )}
               </div>
             ) : (
               <>
