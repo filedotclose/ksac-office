@@ -50,10 +50,12 @@
 
 @layer components {
   .office-shell {
+    --office-gutter-start: max(clamp(0.875rem, 3vw, 2rem), var(--sal));
+    --office-gutter-end: max(clamp(0.875rem, 3vw, 2rem), var(--sar));
     width: 100%;
     max-width: 84rem;
     margin-inline: auto;
-    padding-inline: max(clamp(0.875rem, 3vw, 2rem), var(--sal)) max(clamp(0.875rem, 3vw, 2rem), var(--sar));
+    padding-inline: var(--office-gutter-start) var(--office-gutter-end);
   }
 
   .office-masthead {
@@ -129,14 +131,11 @@
   .office-account-panel {
     position: absolute;
     inset-block-start: calc(100% + 0.5rem);
-    inset-inline: max(clamp(0.875rem, 3vw, 2rem), var(--sal)) max(clamp(0.875rem, 3vw, 2rem), var(--sar));
-  }
-
-  @media (min-width: 768px) {
-    .office-account-panel {
-      inset-inline-start: auto;
-      inline-size: 18rem;
-    }
+    inset-inline-end: var(--office-gutter-end);
+    inline-size: min(18rem, calc(100% - var(--office-gutter-start) - var(--office-gutter-end)));
+    max-block-size: max(4.5rem, calc(100dvh - 100% - 1rem - var(--sat) - var(--sab)));
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .office-tab {
