@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import OfficeToast from "@/components/OfficeToast";
 import OfficeDialog from "@/components/OfficeDialog";
 import { IUser } from "@/types/user";
 import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
@@ -59,7 +60,6 @@ export default function FICViewController({ user, section: activeTab }: FICViewC
 
   const showToast = (type: "success" | "error", text: string) => {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 4000);
   };
 
   const fetchAllFicData = async () => {
@@ -281,21 +281,7 @@ export default function FICViewController({ user, section: activeTab }: FICViewC
   return (
     <div className="space-y-6">
       {/* Toast Notification */}
-      {toast && (
-        <div
-          role="status"
-          className={`fixed top-24 right-4 z-[75] px-4 py-3 rounded-xl border text-xs font-medium shadow-md transition-all ${
-            toast.type === "success"
-              ? "bg-white text-zinc-900 border-emerald-200"
-              : "bg-white text-red-700 border-red-200"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <span className={`w-1.5 h-1.5 rounded-full ${toast.type === "success" ? "bg-emerald-600" : "bg-red-600"}`} />
-            <span>{toast.text}</span>
-          </div>
-        </div>
-      )}
+      <OfficeToast toast={toast} onDismiss={() => setToast(null)} />
 
       {activeTab === "proposals" && (
         <div className="grid min-w-0 items-start rounded-xl border border-zinc-200 bg-white lg:grid-cols-[minmax(14rem,0.8fr)_minmax(0,2fr)]">

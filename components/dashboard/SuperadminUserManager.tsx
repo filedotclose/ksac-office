@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useState, useCallback } from "react";
+import OfficeDialog from "@/components/OfficeDialog";
+import OfficeToast from "@/components/OfficeToast";
 import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
 import { getUserDesignation } from "@/lib/eventProposalPresets";
 
@@ -9,6 +11,8 @@ export default function SuperadminUserManager() {
   const [societies, setSocieties] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<{ _id: string; email: string } | null>(null);
 
   const PAGE_SIZE = 50;
   const [roleFilter, setRoleFilter] = useState<string>("ALL");
@@ -34,7 +38,6 @@ export default function SuperadminUserManager() {
 
   const showToast = (type: "success" | "error", text: string) => {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 5000);
   };
 
   const fetchDirectoryData = useCallback(async () => {
@@ -136,8 +139,8 @@ export default function SuperadminUserManager() {
     }
   };
 
-  const handleDeleteUser = async (u: any) => {
-    if (!window.confirm(`Delete account ${u.email}? This action cannot be undone.`)) return;
+  const handleDeleteUser = async (u: { _id: string; email: string }) => {
+    setDeleteTarget(null);
     const res = await dispatchGateway(GATEWAY_OPCODES.ADMIN_DELETE_USER, { userId: u._id });
     if (!res.ok) {
       showToast("error", res.message || "Unable to delete user.");
@@ -180,20 +183,17 @@ export default function SuperadminUserManager() {
 
   return (
     <div className="space-y-6">
-      {toast && (
-        <div
-          role="alert"
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-medium ${
-            toast.type === "success"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-              : "bg-red-50 border-red-200 text-red-900"
-          }`}
-        >
-          <span>{toast.text}</span>
-          <button type="button" onClick={() => setToast(null)} className="ml-4 text-zinc-500 hover:text-zinc-900 cursor-pointer">
-            Close
-          </button>
-        </div>
+      <OfficeToast toast={toast} onDismiss={() => setToast(null)} />
+
+      {deleteTarget && (
+        <OfficeDialog labelledBy="delete-account-title" onDismiss={() => setDeleteTarget(null)}>
+          <h2 id="delete-account-title" className="text-xl font-semibold tracking-tight">Delete account?</h2>
+          <p className="mt-2 text-sm text-zinc-600 [overflow-wrap:anywhere]">{deleteTarget.email}</p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" className="office-button" onClick={() => setDeleteTarget(null)}>Cancel</button>
+            <button type="button" className="office-button office-button-primary" onClick={() => void handleDeleteUser(deleteTarget)}>Delete account</button>
+          </div>
+        </OfficeDialog>
       )}
 
       {/* Header */}
@@ -484,7 +484,7 @@ export default function SuperadminUserManager() {
                           {u.role !== "superadmin" && (
                             <button
                               type="button"
-                              onClick={() => handleDeleteUser(u)}
+                              onClick={() => setDeleteTarget(u)}
                               className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-medium cursor-pointer"
                             >
                               Remove
@@ -541,7 +541,7 @@ export default function SuperadminUserManager() {
                             {u.role !== "superadmin" && (
                               <button
                                 type="button"
-                                onClick={() => handleDeleteUser(u)}
+                                onClick={() => setDeleteTarget(u)}
                                 className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-medium cursor-pointer"
                               >
                                 Remove

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import OfficeToast from "@/components/OfficeToast";
 import OfficeDialog from "@/components/OfficeDialog";
 import { IUser } from "@/types/user";
 import { dispatchGateway, GATEWAY_OPCODES } from "@/lib/gatewayClient";
@@ -741,28 +742,7 @@ export default function DeanEventController({
   return (
     <div className="space-y-4">
       {/* Toast Alert */}
-      {toast && (
-        <div
-          role="alert"
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-medium shadow-xs transition-all ${
-            toast.type === "success"
-              ? "border-emerald-200 bg-white text-zinc-900"
-              : "border-red-200 bg-white text-red-700"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <span className={`w-1.5 h-1.5 rounded-full ${toast.type === "success" ? "bg-emerald-600" : "bg-red-600"}`} />
-            <span>{toast.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="ml-4 text-zinc-400 hover:text-zinc-700 font-medium cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      <OfficeToast toast={toast} onDismiss={() => setToast(null)} />
 
       {subTab === "proposals" && (
         <div className="grid min-w-0 items-start rounded-xl border border-zinc-200 bg-white lg:grid-cols-[minmax(14rem,0.8fr)_minmax(0,2fr)]">
